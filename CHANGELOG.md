@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0: final layout (waiting for a last look in Logic)
+## 1.0.0: final layout (checked in Logic, 2026-11-28: looks much better; the plugin is finished)
 
 - Layout only; no sound, control or saved-project changes from 0.7.0 (still 47 control ids).
 - **Rhythm** spans the full width. Its buttons fill the left column; START / STOP and the three options share one row; its three
