@@ -142,6 +142,11 @@ namespace hqh
         BassVoice bass_[2];
         int bassLast_ = 0;
         float bassLp_ = 0.0f;
+        // A ratcheted bass step (third slice): the hits still to come inside the step, their spacing and what they play.
+        int ratchLeft_ = 0;
+        long ratchCountdown_ = 0, ratchInterval_ = 0;
+        int ratchMidi_ = 0;
+        float ratchGate_ = 0.0f, ratchLevel_ = 1.0f;
 
         // per-sample constants
         float atk_ = 0.0f, kBD_ = 0.0f, kPitch_ = 0.0f, kSD_ = 0.0f, kSDtone_ = 0.0f, kHH_ = 0.0f, kCL_ = 0.0f, kCY_ = 0.0f;

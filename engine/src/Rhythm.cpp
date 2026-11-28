@@ -124,6 +124,7 @@ namespace hqh
         for (auto& b : bass_) b = BassVoice();
         bassLp_ = 0.0f;
         stabLeft_ = 0;
+        ratchLeft_ = 0;
     }
 
     void Rhythm::reset()
@@ -171,6 +172,7 @@ namespace hqh
             if (d < -n * 0.5) d += n;
             if (std::fabs (d) > 0.5)
             {
+                ratchLeft_ = 0;
                 pos_ = target;
                 resyncNext();
                 rebasePass();
@@ -328,7 +330,25 @@ namespace hqh
             {
                 const BassNote n = bassSlot (d, passBase_ + absStep, root_, rows_, bassSet_);
                 if (bassSet_.seqOn) stats_.lastBassIdx = bassStepIndex (passBase_ + absStep, d.steps, bassSet_);
-                if (n.play) triggerBassMidi (n.midi, n.gate, n.level);
+                ratchLeft_ = 0;                                  // hits of the step before are over (they all fall inside it)
+                if (n.play)
+                {
+                    const int hits = std::min (kSeqRatchMax, std::max (1, n.ratchet));
+                    if (hits <= 1)
+                        triggerBassMidi (n.midi, n.gate, n.level);
+                    else
+                    {
+                        // a ratcheted step: the first hit now, the others evenly spaced inside the step (see SeqBass.h)
+                        const float hit = seqRatchetHitSteps (n.gate, hits);
+                        triggerBassMidi (n.midi, hit, n.level);
+                        ratchLeft_ = hits - 1;
+                        ratchInterval_ = std::max (1L, (long) (stepSamples_ / (double) hits));
+                        ratchCountdown_ = ratchInterval_;
+                        ratchMidi_ = n.midi;
+                        ratchGate_ = hit;
+                        ratchLevel_ = n.level;
+                    }
+                }
             }
         }
     }
@@ -358,12 +378,20 @@ namespace hqh
                 while (nextStep_[l] < n && stepTime (d, nextStep_[l]) <= pos_) fire (l, nextStep_[l]++);
             }
             if (stabLeft_ > 0) --stabLeft_;
+            if (ratchLeft_ > 0 && --ratchCountdown_ <= 0)
+            {
+                if (autoBass_ && chordActive_) triggerBassMidi (ratchMidi_, ratchGate_, ratchLevel_);
+                if (--ratchLeft_ > 0) ratchCountdown_ = ratchInterval_;
+            }
         }
         else if (stabLeft_ > 0)
             stabLeft_ = 0;
 
         if (! autoBass_ || ! running_)
+        {
+            ratchLeft_ = 0;
             for (auto& b : bass_) if (b.state == 1 || b.state == 2) b.state = 3;
+        }
 
         // ---- drums
         float drums = 0.0f;

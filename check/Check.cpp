@@ -1419,10 +1419,103 @@ static void testBassSeqPlugin()
             }
         }
 
+        // ---- the third slice: Ratch, Oct and Cond lanes, the four edit buttons and Undo
+        {
+            for (int i = 4; i < hqh::kSeqLanes; ++i)
+                CHECK (panel.getLane (i).isVisible() && panel.getLane (i).getWidth() > 400, "lane %s is on the panel and shown", hqh::kSeqLaneNames[i]);
+            // the seven lanes stand in the order of the mock-up: Pitch, Prob, Ratch, Gate, Accent, Oct, Cond
+            const int order[7] = { 0, 1, 4, 2, 3, 5, 6 };
+            bool ordered = true;
+            for (int i = 1; i < 7; ++i) if (panel.getLane (order[i]).getY() <= panel.getLane (order[i - 1]).getY()) ordered = false;
+            CHECK (ordered, "the lanes stand in the order Pitch, Prob, Ratch, Gate, Accent, Oct, Cond");
+            for (int i = 0; i < 4; ++i)
+                CHECK (panel.getEditButton (i).isVisible() && panel.getEditButton (i).getBottom() < panel.getHeight(), "edit button %s is on the panel", panel.getEditButton (i).getLabel().toRawUTF8());
+            CHECK (panel.getUndoButton().isVisible() && ! panel.getUndoButton().isEnabled(), "Undo is there and dimmed until something has been edited");
+
+            const int pat = proc.getSeqPattern();
+            auto& ratch = panel.getLane (hqh::LaneRatch);
+            auto& oct = panel.getLane (hqh::LaneOct);
+            auto& cond = panel.getLane (hqh::LaneCond);
+            CHECK (proc.getSeqValue (pat, hqh::LaneRatch, 3) == 1 && proc.getSeqValue (pat, hqh::LaneOct, 3) == 2 && proc.getSeqValue (pat, hqh::LaneCond, 3) == 0, "the new lanes start at one hit, no shift, every pass");
+            ratch.stepCell (3, 1); ratch.stepCell (3, 1); ratch.stepCell (3, 1);
+            CHECK (proc.getSeqValue (pat, hqh::LaneRatch, 3) == 4 && ratch.cellText (4) == "4", "Ratch: three clicks make 4 hits");
+            ratch.stepCell (3, 1);
+            CHECK (proc.getSeqValue (pat, hqh::LaneRatch, 3) == 1, "Ratch: one more click goes round to 1");
+            ratch.stepCell (3, -1);
+            CHECK (proc.getSeqValue (pat, hqh::LaneRatch, 3) == 4, "Ratch: the other way round goes back to 4");
+            oct.stepCell (5, 1);
+            CHECK (proc.getSeqValue (pat, hqh::LaneOct, 5) == 3 && oct.cellText (3) == "+1" && oct.cellText (1) == "-1" && oct.cellText (2) == "0", "Oct: one click is +1, and the cells read -1, 0, +1");
+            cond.stepCell (7, 1); cond.stepCell (7, 1);
+            CHECK (proc.getSeqValue (pat, hqh::LaneCond, 7) == 2 && cond.cellText (2) == "2:2", "Cond: two clicks make 2:2");
+            cond.resetCell (7);
+            CHECK (proc.getSeqValue (pat, hqh::LaneCond, 7) == 0, "a cell goes back to its start with a double click");
+            proc.setSeqValue (pat, hqh::LaneRatch, 0, 99); proc.setSeqValue (pat, hqh::LaneOct, 0, -4); proc.setSeqValue (pat, hqh::LaneCond, 0, 77);
+            CHECK (proc.getSeqValue (pat, hqh::LaneRatch, 0) == 4 && proc.getSeqValue (pat, hqh::LaneOct, 0) == 0 && proc.getSeqValue (pat, hqh::LaneCond, 0) == hqh::kSeqNumConds - 1, "values outside a lane's range are brought into it");
+            proc.setSeqValue (pat, hqh::LaneRatch, 0, 1); proc.setSeqValue (pat, hqh::LaneOct, 0, 2); proc.setSeqValue (pat, hqh::LaneCond, 0, 0);
+
+            // the lanes are saved and an older (four-lane) project opens with the new lanes at their defaults
+            juce::MemoryBlock st;
+            proc.getStateInformation (st);
+            {
+                HarmoniqhordAudioProcessor other;
+                other.setStateInformation (st.getData(), (int) st.getSize());
+                CHECK (other.getSeqValue (pat, hqh::LaneRatch, 3) == 4 && other.getSeqValue (pat, hqh::LaneOct, 5) == 3, "Ratch and Oct are saved and restored");
+            }
+            if (auto xml = juce::AudioProcessor::getXmlFromBinary (st.getData(), (int) st.getSize()))
+            {
+                std::uint8_t v1[hqh::kSeqBytesV1];
+                for (int p = 0; p < hqh::kSeqPatterns; ++p) for (int l = 0; l < hqh::kSeqLanesV1; ++l) for (int t = 0; t < hqh::kSeqSteps; ++t)
+                    v1[hqh::seqIndexV1 (p, l, t)] = (std::uint8_t) proc.getSeqValue (p, l, t);
+                xml->setAttribute ("bassSeqData", "1:" + juce::String::toHexString (v1, hqh::kSeqBytesV1, 0));
+                juce::MemoryBlock old;
+                juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                HarmoniqhordAudioProcessor other;
+                other.setStateInformation (old.getData(), (int) old.getSize());
+                bool kept = true, news = true;
+                for (int p = 0; p < hqh::kSeqPatterns; ++p) for (int l = 0; l < hqh::kSeqLanes; ++l) for (int t = 0; t < hqh::kSeqSteps; ++t)
+                {
+                    if (l < hqh::kSeqLanesV1 && other.getSeqValue (p, l, t) != proc.getSeqValue (p, l, t)) kept = false;
+                    if (l >= hqh::kSeqLanesV1 && other.getSeqValue (p, l, t) != hqh::SeqPattern (p).v[l][t]) news = false;
+                }
+                CHECK (kept && news, "a project from 0.5.0 (four lanes) opens with its lanes kept and the new lanes at their defaults");
+                xml->setAttribute ("bassSeqData", "9:zz");
+                juce::MemoryBlock bad;
+                juce::AudioProcessor::copyXmlToBinary (*xml, bad);
+                HarmoniqhordAudioProcessor third;
+                third.setStateInformation (bad.getData(), (int) bad.getSize());
+                CHECK (third.getSeqValue (pat, hqh::LaneRatch, 3) == 1, "unreadable lane data is ignored (starting patterns)");
+            }
+
+            // the edit buttons
+            const auto before = proc.copySeqPattern (pat);
+            const auto same = [&] (const hqh::SeqPattern& a, const hqh::SeqPattern& b) { return a == b; };
+            panel.getEditButton (0).onPress();                                    // Reverse
+            const auto afterRev = proc.copySeqPattern (pat);
+            CHECK (! same (before, afterRev), "Reverse changes the chosen pattern");
+            panel.getEditButton (0).onPress();
+            CHECK (same (proc.copySeqPattern (pat), before), "Reverse twice is the pattern again");
+            for (int i = 0; i < 4; ++i) panel.getEditButton (i).onPress();
+            proc.undoSeqEdit();
+            CHECK (proc.copySeqPattern (pat).v[0][0] <= 100, "an edit then Undo leaves a good pattern");
+            // one undo takes back exactly the last edit
+            const auto base = proc.copySeqPattern (pat);
+            panel.getEditButton (2).onPress();                                    // Transpose
+            CHECK (! same (proc.copySeqPattern (pat), base) && proc.canUndoSeqEdit(), "Transpose changes the pattern and Undo becomes available");
+            panel.getUndoButton().onPress();
+            CHECK (same (proc.copySeqPattern (pat), base) && ! proc.canUndoSeqEdit(), "Undo takes back the last edit and then dims");
+            // an edit touches only the chosen pattern
+            const auto otherBefore = proc.copySeqPattern (pat == 0 ? 1 : 0);
+            panel.getEditButton (3).onPress();                                    // Mutate
+            CHECK (same (proc.copySeqPattern (pat == 0 ? 1 : 0), otherBefore), "an edit changes only the chosen pattern");
+            proc.undoSeqEdit();
+            CHECK (same (proc.copySeqPattern (pat), base), "Mutate then Undo is the pattern again");
+        }
+
         // hidden: the new parts go with the section
         panel.getSeqToggle().click();
-        CHECK (! findById (panel, "bassPattern")->isVisible() && ! findById (panel, "bassSeqOn")->isVisible() && ! panel.getRootBox().isVisible() && ! panel.getLane (0).isVisible()
-               && ! findById (panel, "bassProb")->isVisible(), "hidden: pattern buttons, Sequenced bass, Root, lanes and the new knobs are gone");
+        CHECK (! findById (panel, "bassPattern")->isVisible() && ! findById (panel, "bassSeqOn")->isVisible() && ! panel.getRootBox().isVisible() && ! panel.getLane (0).isVisible() && ! panel.getLane (hqh::LaneRatch).isVisible() && ! panel.getLane (hqh::LaneCond).isVisible()
+               && ! panel.getEditButton (0).isVisible() && ! panel.getUndoButton().isVisible()
+               && ! findById (panel, "bassProb")->isVisible(), "hidden: pattern buttons, Sequenced bass, Root, lanes, edit buttons and the new knobs are gone");
         panel.getSeqToggle().click();
     }
 

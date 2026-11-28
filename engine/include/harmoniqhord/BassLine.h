@@ -15,7 +15,8 @@
 //   Sequenced  (second slice) when on, the notes are not read from the rhythm's bass row but from the step lanes (SeqBass.h): Pitch,
 //              Prob, Gate and Accent of the chosen pattern, shaped by the Prob, Gate and Accent knobs. Direction, Vary, Notes, Scale,
 //              Root and Seed work on that line exactly as they do on the rhythm's own. The lanes are 16 steps; a rhythm with fewer
-//              steps in its bar (Waltz 12, March 8) reads the first 12 or 8.
+//              steps in its bar (Waltz 12, March 8) reads the first 12 or 8. (Third slice) three more lanes: Ratch (hits per step),
+//              Oct (moves the note by octaves) and Cond (the step plays only on some passes of the bar, see SeqBass.h).
 //
 // Everything is a pure function of the step count k (steps since the start of the song's grid when the host is playing, since
 // Start otherwise): there is no state, so the result is the same whatever the block size, after a loop or a jump, and in every
@@ -66,7 +67,8 @@ namespace hqh
 
     // What a slot plays: a note or a rest. gate (in steps) and level are only given by the Sequenced bass; gate 0 = the rhythm's own
     // bass length, level 1 = full.
-    struct BassNote { bool play = false; int midi = 0; float gate = 0.0f; float level = 1.0f; };
+    // ratchet (third slice): how many times the note is struck inside its step (1 = once; only the Sequenced bass gives more).
+    struct BassNote { bool play = false; int midi = 0; float gate = 0.0f; float level = 1.0f; int ratchet = 1; };
 
     // The semitones above the chord's root of a bass letter (R T F S O).
     int bassOffsetOf (char letter, int rows);
