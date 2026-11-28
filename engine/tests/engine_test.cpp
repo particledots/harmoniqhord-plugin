@@ -1690,6 +1690,276 @@ static void testSeqLanes()
     }
 }
 
+
+// ================================================================================================ the third slice: Ratch, Oct, Cond lanes and the edit buttons
+
+static void testSeqLanes3()
+{
+    std::printf ("--- sequenced bass: Ratch, Oct and Cond lanes, edit buttons\n");
+    const PatternDef& d = kPatterns84[0];
+    const int root = 0, rows = RowMajor;
+    const double fs = 48000.0;
+
+    // ---- the data: seven lanes, the saved forms, the starting values
+    {
+        CHECK (kSeqLanes == 7 && kSeqBytes == 16 * 7 * 16 && kSeqBytesV1 == 1024, "seven lanes: %d bytes saved, 1024 in the older form", kSeqBytes);
+        CHECK (std::string (kSeqLaneNames[LaneRatch]) == "RATCH" && std::string (kSeqLaneNames[LaneOct]) == "OCT" && std::string (kSeqLaneNames[LaneCond]) == "COND", "lane names");
+        std::vector<int> seen ((size_t) kSeqBytes, 0);
+        for (int p = 0; p < kSeqPatterns; ++p) for (int l = 0; l < kSeqLanes; ++l) for (int st = 0; st < kSeqSteps; ++st) seen[(size_t) seqIndex (p, l, st)]++;
+        bool once = true; for (int c : seen) if (c != 1) once = false;
+        CHECK (once, "every (pattern, lane, step) has its own byte");
+        const SeqPattern p0 (0), p3 (3);
+        bool defaults = true;
+        for (int st = 0; st < kSeqSteps; ++st)
+            if (p0.v[LaneRatch][st] != 1 || p0.v[LaneOct][st] != 2 || p0.v[LaneCond][st] != 0 || p3.v[LaneRatch][st] != 1 || p3.v[LaneOct][st] != 2 || p3.v[LaneCond][st] != 0) defaults = false;
+        CHECK (defaults, "starting patterns: one hit, no octave shift, every pass");
+        CHECK (seqClamp (LaneRatch, 0) == 1 && seqClamp (LaneRatch, 9) == 4 && seqClamp (LaneOct, -3) == 0 && seqClamp (LaneOct, 9) == 4
+                   && seqClamp (LaneCond, 99) == kSeqNumConds - 1 && seqClamp (LanePitch, 101) == 100 && seqClamp (LaneProb, -1) == 0, "lane values are kept in range");
+        // an older project (1024 bytes, four lanes): the four lanes keep their place and values, the new three get the starting values
+        std::uint8_t v1[kSeqBytesV1], v2[kSeqBytes];
+        for (int i = 0; i < kSeqBytesV1; ++i) v1[i] = (std::uint8_t) ((i * 37 + 11) % 101);
+        seqUpgradeV1 (v1, v2);
+        bool kept = true, news = true;
+        for (int p = 0; p < kSeqPatterns; ++p)
+            for (int l = 0; l < kSeqLanes; ++l)
+                for (int st = 0; st < kSeqSteps; ++st)
+                {
+                    if (l < kSeqLanesV1 && v2[seqIndex (p, l, st)] != v1[seqIndexV1 (p, l, st)]) kept = false;
+                    if (l >= kSeqLanesV1 && v2[seqIndex (p, l, st)] != SeqPattern (p).v[l][st]) news = false;
+                }
+        CHECK (kept && news, "an older project's four lanes are kept, the new lanes start at their defaults");
+    }
+
+    // ---- Cond: which passes play
+    {
+        auto passes = [] (int cond, long long first, long long last) { std::string o; for (long long p = first; p <= last; ++p) o += seqCondPasses (cond, p) ? '1' : '0'; return o; };
+        CHECK (passes (0, 0, 7) == "11111111", "Cond '-': every pass");
+        CHECK (passes (1, 0, 7) == "10101010", "Cond 1:2: passes 1, 3, 5, 7 (counting from 1)");
+        CHECK (passes (2, 0, 7) == "01010101", "Cond 2:2: passes 2, 4, 6, 8");
+        CHECK (passes (3, 0, 8) == "100100100" && passes (4, 0, 8) == "010010010" && passes (5, 0, 8) == "001001001", "Cond 1:3, 2:3, 3:3");
+        CHECK (passes (6, 0, 7) == "10001000" && passes (7, 0, 7) == "01000100" && passes (8, 0, 7) == "00100010" && passes (9, 0, 7) == "00010001", "Cond 1:4 .. 4:4");
+        CHECK (passes (10, 0, 6) == "0111111" && seqCondPasses (10, -1), "Cond !1: every pass but the first (a count-in plays)");
+        CHECK (std::string (kSeqConds[0].name) == "-" && std::string (kSeqConds[1].name) == "1:2" && std::string (kSeqConds[10].name) == "!1", "condition names");
+        CHECK (seqFloorDiv (-1, 16) == -1 && seqFloorDiv (-16, 16) == -1 && seqFloorDiv (-17, 16) == -2 && seqFloorDiv (0, 16) == 0 && seqFloorDiv (31, 16) == 1, "pass number from the step count, also before bar 1");
+
+        // through bassSlot: step 1 of the pattern (a note on every pass) with each condition, over 8 bars; locked to the step count
+        BassSettings b; b.seqOn = true; b.seq = SeqPattern (0);
+        for (int cond : { 0, 1, 2, 5, 9, 10 })
+        {
+            b.seq.v[LaneCond][0] = (std::uint8_t) cond;
+            std::string got, want;
+            for (long long bar = -2; bar < 8; ++bar)
+            {
+                got += bassSlot (d, bar * d.steps, root, rows, b).play ? '1' : '0';
+                want += seqCondPasses (cond, bar) ? '1' : '0';
+            }
+            CHECK (got == want, "Cond %s through the bass: %s (wanted %s)", kSeqConds[cond].name, got.c_str(), want.c_str());
+        }
+        // the other steps of the bar are not touched by step 1's condition; Prob 0 stays a rest whatever the condition says
+        b.seq.v[LaneCond][0] = 1;
+        int other = 0;
+        for (long long k = 1; k < 16; ++k) if (bassSlot (d, k, root, rows, b).play != (b.seq.v[LaneProb][k] > 0)) ++other;
+        CHECK (other == 0, "a condition on one step leaves the other steps alone");
+        BassSettings q = b; q.seq.v[LaneCond][2] = 10; q.seq.v[LaneProb][2] = 0;
+        CHECK (! bassSlot (d, 2, root, rows, q).play && ! bassSlot (d, 16 + 2, root, rows, q).play, "a rest stays a rest (Prob 0) whatever the condition says");
+        // with a loop of the host (the same step count again) the answer is the same
+        BassSettings c2 = b; c2.seq.v[LaneCond][0] = 3;     // 1:3
+        bool same = true;
+        for (long long bar = 0; bar < 12; ++bar) if (bassSlot (d, bar * 16, root, rows, c2).play != bassSlot (d, bar * 16, root, rows, c2).play) same = false;
+        CHECK (same, "a condition is a pure function of the step count");
+        // Waltz (12 steps): a pass is its bar of 12
+        const PatternDef& w = kPatterns84[9];
+        BassSettings wz = b; wz.seq.v[LaneCond][0] = 1;
+        CHECK (bassSlot (w, 0, root, rows, wz).play && ! bassSlot (w, w.steps, root, rows, wz).play && bassSlot (w, 2 * w.steps, root, rows, wz).play, "Cond counts the rhythm's own bar (Waltz: %d steps)", w.steps);
+    }
+
+    // ---- Oct
+    {
+        BassSettings b; b.seqOn = true; b.seq = SeqPattern (0);
+        const int plain = bassSlot (d, 0, root, rows, b).midi;
+        int bad = 0;
+        for (int oct = 0; oct <= 4; ++oct)
+        {
+            b.seq.v[LaneOct][0] = (std::uint8_t) oct;
+            const int m = bassSlot (d, 0, root, rows, b).midi;
+            const int want = plain + 12 * (oct - 2);
+            const bool inside = want >= kSeqOctLowest && want <= kSeqOctHighest;
+            if (inside ? m != want : (m % 12 != plain % 12 || m < kSeqOctLowest || m > kSeqOctHighest)) { ++bad; std::printf ("  oct value %d gave %d (plain %d)\n", oct, m, plain); }
+        }
+        CHECK (bad == 0, "Oct moves the note by whole octaves, and a note that would leave the bass range is brought back (%d wrong)", bad);
+        b.seq.v[LaneOct][0] = 2;
+        CHECK (bassSlot (d, 0, root, rows, b).midi == plain, "Oct 0 changes nothing");
+        // every combination of pitch, chord, root, octave stays in 28 .. 83 and keeps its pitch class
+        bool ok = true;
+        for (int pv = 0; pv <= 100; pv += 5) for (int r = 0; r < 12; ++r) for (int oct = 0; oct <= 4; ++oct)
+        {
+            const int base = seqPitchMidi (pv, r, RowMinor, false, 0, -1);
+            const int m = seqApplyOctave (base, oct);
+            if (m % 12 != base % 12) ok = false;
+            if (oct != 2 && (m < kSeqOctLowest || m > kSeqOctHighest)) ok = false;
+        }
+        CHECK (ok, "Oct: pitch class kept, range kept, for every pitch, root and octave");
+        // the note a Vary passing note aims at includes the octave of the next step (it only has to stay in range)
+        BassSettings v = b; v.vary = 1.0f; v.seed = 9; v.notes = BassNotesScale; v.seq.v[LaneOct][4] = 4;
+        bool inRange = true;
+        for (long long k = 0; k < 400; ++k) { const auto n = bassSlot (d, k, root, rows, v); if (n.play && (n.midi < 24 || n.midi > 96)) inRange = false; }
+        CHECK (inRange, "Oct with Vary and scale notes: every note stays in range");
+    }
+
+    // ---- Ratch: pure function side (the slot reports the number of hits) and the clock side (hits are evenly spaced inside the step)
+    {
+        BassSettings b; b.seqOn = true; b.seq = SeqPattern (0);
+        b.seq.v[LaneRatch][0] = 3; b.seq.v[LaneRatch][2] = 4; b.seq.v[LaneRatch][9] = 2;
+        CHECK (bassSlot (d, 0, root, rows, b).ratchet == 3 && bassSlot (d, 2, root, rows, b).ratchet == 4 && bassSlot (d, 4, root, rows, b).ratchet == 1, "the slot reports its hits");
+        CHECK (bassSlot (d, 0, root, rows, BassSettings()).ratchet == 1, "the plain bass strikes once");
+        BassSettings vv = b; vv.vary = 1.0f; vv.seed = 3;
+        bool addedOnce = true;
+        for (long long k = 1; k < 600; ++k) { if (k % 16 == 0) continue; const auto n = bassSlot (d, k, root, rows, vv), m = bassSlot (d, k, root, rows, b); if (n.play && ! m.play && n.ratchet != 1) addedOnce = false; }
+        CHECK (addedOnce, "a note that Vary adds is struck once");
+        CHECK (std::fabs (seqRatchetHitSteps (2.0f, 4) - 0.25f) < 1e-6f && std::fabs (seqRatchetHitSteps (0.4f, 2) - 0.2f) < 1e-6f && std::fabs (seqRatchetHitSteps (0.0f, 3) - 1.0f / 3.0f) < 1e-6f,
+               "each hit lasts the gate, never more than its own slot");
+
+        // the clock: a bass line of ONE note per bar with 3 hits, at 120 bpm (a step is 6000 samples), 4 bars, free-running
+        auto hitTimes = [&] (std::uint8_t ratch, int bars, bool stopHalfway, bool bassOff) {
+            Rhythm r = makeRhythm();
+            RhythmSettings s = rs (0, 120.0, true, false, true);
+            s.bass.seqOn = true; s.bass.seq = SeqPattern (0);
+            for (int st = 0; st < kSeqSteps; ++st) { s.bass.seq.v[LaneProb][st] = 0; s.bass.seq.v[LaneRatch][st] = ratch; }
+            s.bass.seq.v[LaneProb][4] = 100;                            // one note, on step 5
+            r.setSettings (s);
+            r.setChord (0, RowMajor, true);
+            std::vector<long> t;
+            long last = 0;
+            const long total = (long) (bars * 16 * 6000);
+            for (long i = 0; i < total; ++i)
+            {
+                if (stopHalfway && i == 4 * 6000 + 2000) { s.run = false; r.setSettings (s); }
+                if (bassOff && i == 4 * 6000 + 2000) { s.autoBass = false; r.setSettings (s); }
+                float dd, bb; r.tick (dd, bb);
+                if (r.stats().bassNotes != last) { for (long j = last; j < r.stats().bassNotes; ++j) t.push_back (i); last = r.stats().bassNotes; }
+            }
+            return t;
+        };
+        const auto t3 = hitTimes (3, 4, false, false);
+        CHECK (t3.size() == 12, "3 hits a bar for 4 bars: %d notes", (int) t3.size());
+        if (t3.size() == 12)
+        {
+            bool spaced = true;
+            for (int bar = 0; bar < 4; ++bar)
+            {
+                const long a = t3[(size_t) bar * 3], c = t3[(size_t) bar * 3 + 1], e = t3[(size_t) bar * 3 + 2];
+                if (std::labs ((c - a) - 2000) > 2 || std::labs ((e - c) - 2000) > 2) spaced = false;
+                if (std::labs (a - (bar * 16 * 6000 + 4 * 6000)) > 2) spaced = false;
+            }
+            CHECK (spaced, "the three hits of a step are 2000 samples apart (a third of the step) and the first is on the step");
+        }
+        const auto t1 = hitTimes (1, 4, false, false), t4 = hitTimes (4, 4, false, false);
+        CHECK (t1.size() == 4 && t4.size() == 16, "1 hit and 4 hits a bar: %d and %d notes", (int) t1.size(), (int) t4.size());
+        const auto ts = hitTimes (4, 4, true, false), tb = hitTimes (4, 4, false, true);
+        CHECK (ts.size() == 2 && tb.size() == 2, "Stop (or Auto bass off) in the middle of a 4-hit step: only the two hits before it sound (%d and %d notes)", (int) ts.size(), (int) tb.size());
+        bool tail = true; for (long t : ts) if (t > 4 * 6000 + 2000 + 2) tail = false;
+        for (long t : tb) if (t > 4 * 6000 + 2000 + 2) tail = false;
+        CHECK (tail, "no hit after Stop or after Auto bass is switched off");
+    }
+
+    // ---- the edit buttons
+    {
+        auto same = [] (const SeqPattern& a, const SeqPattern& b) { return a == b; };
+        SeqPattern p (2);
+        for (int l = 0; l < kSeqLanes; ++l) for (int s = 0; s < kSeqSteps; ++s) p.v[l][s] = (std::uint8_t) seqClamp (l, (l * 13 + s * 7 + 3) % 101);
+
+        // Reverse: whole steps, every lane, only the steps the rhythm uses
+        SeqPattern r = p; seqApplyEdit (r, SeqEditReverse, 12, 7, 1);
+        bool rev = true, tailKept = true;
+        for (int l = 0; l < kSeqLanes; ++l) { for (int s = 0; s < 12; ++s) if (r.v[l][s] != p.v[l][11 - s]) rev = false; for (int s = 12; s < 16; ++s) if (r.v[l][s] != p.v[l][s]) tailKept = false; }
+        CHECK (rev && tailKept, "Reverse: steps 1..12 backwards in every lane, steps 13..16 untouched");
+        seqApplyEdit (r, SeqEditReverse, 12, 7, 1);
+        CHECK (same (r, p), "Reverse twice is the pattern again");
+
+        // Inverse: PITCH upside down inside its own range; OCT turned round; twice = the pattern
+        SeqPattern iv = p; seqApplyEdit (iv, SeqEditInverse, 16, 7, 1);
+        int lo = 100, hi = 0; for (int s = 0; s < 16; ++s) { lo = std::min (lo, (int) p.v[LanePitch][s]); hi = std::max (hi, (int) p.v[LanePitch][s]); }
+        bool inv = true;
+        for (int s = 0; s < 16; ++s) { if (iv.v[LanePitch][s] != lo + hi - p.v[LanePitch][s]) inv = false; if (iv.v[LaneOct][s] != 4 - p.v[LaneOct][s]) inv = false; if (iv.v[LaneProb][s] != p.v[LaneProb][s] || iv.v[LaneGate][s] != p.v[LaneGate][s]) inv = false; }
+        CHECK (inv, "Inverse: PITCH mirrored inside its range (%d..%d), OCT turned round, other lanes untouched", lo, hi);
+        seqApplyEdit (iv, SeqEditInverse, 16, 7, 1);
+        CHECK (same (iv, p), "Inverse twice is the pattern again");
+        SeqPattern flat (0); for (int s = 0; s < 16; ++s) flat.v[LanePitch][s] = 40;
+        SeqPattern flat2 = flat; seqApplyEdit (flat2, SeqEditInverse, 16, 7, 1);
+        CHECK (same (flat, flat2), "Inverse of a flat line changes nothing");
+
+        // Transpose: one note of the pool up, round at the top, other lanes untouched
+        CHECK (seqPitchMove (0, 7, 1, true) == 17 && seqPitchMove (100, 7, 1, true) == 0 && seqPitchMove (100, 7, 1, false) == 100 && seqPitchMove (0, 7, -1, false) == 0, "pool steps: up one note, round or stop at the ends");
+        SeqPattern tr = p; seqApplyEdit (tr, SeqEditTranspose, 16, 15, 1);
+        bool up = true;
+        for (int s = 0; s < 16; ++s) { if (tr.v[LanePitch][s] != seqPitchMove (p.v[LanePitch][s], 15, 1, true)) up = false; for (int l = 1; l < kSeqLanes; ++l) if (tr.v[l][s] != p.v[l][s]) up = false; }
+        CHECK (up, "Transpose: every PITCH one note of the pool up (15-note scale pool), other lanes untouched");
+        SeqPattern t7 = p; for (int i = 0; i < 7; ++i) seqApplyEdit (t7, SeqEditTranspose, 16, 7, 1);
+        bool snapped = true; for (int s = 0; s < 16; ++s) if (t7.v[LanePitch][s] != seqPitchMove (p.v[LanePitch][s], 7, 0, false)) snapped = false;
+        CHECK (snapped, "Transpose seven times through a seven-note pool comes back to the (snapped) start");
+        // what the ear hears: the note moves up by one chord note
+        {
+            SeqPattern a (0); SeqPattern b = a; seqApplyEdit (b, SeqEditTranspose, 16, 7, 1);
+            const int m0 = seqPitchMidi (a.v[LanePitch][0], 0, RowMajor, false, 0, -1), m1 = seqPitchMidi (b.v[LanePitch][0], 0, RowMajor, false, 0, -1);
+            CHECK (m0 == 36 && m1 == 40, "Transpose in a major chord: the root goes up to the third (%d to %d)", m0, m1);
+        }
+
+        // Mutate: seeded, the same key the same result, a new key a new one, ranges kept, other lanes and steps beyond the bar untouched
+        SeqPattern m1 = p, m2 = p, m3 = p;
+        seqApplyEdit (m1, SeqEditMutate, 16, 7, 100); seqApplyEdit (m2, SeqEditMutate, 16, 7, 100); seqApplyEdit (m3, SeqEditMutate, 16, 7, 101);
+        CHECK (same (m1, m2) && ! same (m1, m3), "Mutate: the same key gives the same result, another key another");
+        int pitchChanged = 0, gateChanged = 0, toggled = 0, steps = 0, rangeBad = 0, otherBad = 0, tailBad = 0;
+        for (std::uint64_t key = 0; key < 400; ++key)
+        {
+            SeqPattern m = SeqPattern (0); for (int s = 0; s < 16; ++s) { m.v[LanePitch][s] = (std::uint8_t) (s * 6); m.v[LaneProb][s] = 100; m.v[LaneGate][s] = 55; }
+            const SeqPattern o = m;
+            seqApplyEdit (m, SeqEditMutate, 12, 7, key);
+            for (int s = 0; s < 16; ++s)
+            {
+                if (s < 12) { ++steps; if (m.v[LanePitch][s] != o.v[LanePitch][s]) ++pitchChanged; if (m.v[LaneGate][s] != o.v[LaneGate][s]) ++gateChanged; if (m.v[LaneProb][s] != o.v[LaneProb][s]) ++toggled; }
+                else for (int l = 0; l < kSeqLanes; ++l) if (m.v[l][s] != o.v[l][s]) ++tailBad;
+                for (int l = 0; l < kSeqLanes; ++l) if (m.v[l][s] < seqLaneMin (l) || m.v[l][s] > seqLaneMax (l)) ++rangeBad;
+                if (m.v[LaneRatch][s] != o.v[LaneRatch][s] || m.v[LaneOct][s] != o.v[LaneOct][s] || m.v[LaneCond][s] != o.v[LaneCond][s] || m.v[LaneAccent][s] != o.v[LaneAccent][s]) ++otherBad;
+            }
+        }
+        const double pc = (double) pitchChanged / steps, gc = (double) gateChanged / steps, tc = (double) toggled / steps;
+        CHECK (pc > 0.45 && pc < 0.70, "Mutate changes about 60%% of the notes (%.0f%%)", pc * 100.0);
+        CHECK (gc > 0.10 && gc < 0.25 && tc > 0.03 && tc < 0.11, "Mutate changes about 25%% of the gates: %.0f%% a new length, %.0f%% on / off", gc * 100.0, tc * 100.0);
+        CHECK (rangeBad == 0 && otherBad == 0 && tailBad == 0, "Mutate keeps every value in range and leaves Accent, Ratch, Oct, Cond and the steps beyond the bar alone (%d, %d, %d)", rangeBad, otherBad, tailBad);
+    }
+
+    // ---- fuzz: random lanes (all seven) with random settings for 40 s, one bass line, finite and bounded; and silent after Stop
+    {
+        std::mt19937 g (11);
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 140.0, true, false, true);
+        s.bass.seqOn = true;
+        r.setSettings (s); r.setChord (0, RowMinor, true);
+        bool finite = true; double mx = 0.0;
+        for (long i = 0; i < (long) (40.0 * fs); ++i)
+        {
+            if (i % 2048 == 0)
+            {
+                s = rs ((int) (g() % 10), 80.0 + (double) (g() % 120), true, false, true);
+                s.bass.seqOn = true; s.bass.direction = (int) (g() % 5); s.bass.vary = (float) (g() % 101) / 100.0f; s.bass.seed = (int) (g() % 1000);
+                s.bass.prob = (float) (g() % 101) / 100.0f; s.bass.gateAmt = (float) (g() % 101) / 100.0f; s.bass.accentAmt = (float) (g() % 101) / 100.0f;
+                s.bass.notes = (int) (g() % 2); s.bass.scale = (int) (g() % 28);
+                for (int l = 0; l < kSeqLanes; ++l) for (int st = 0; st < kSeqSteps; ++st) s.bass.seq.v[l][st] = (std::uint8_t) (seqLaneMin (l) + (int) (g() % (unsigned) (seqLaneMax (l) - seqLaneMin (l) + 1)));
+                r.setSettings (s);
+                if (g() % 40 == 0) r.setChord ((int) (g() % 12), (int) (1 + g() % 7), true);
+            }
+            float dd, bb; r.tick (dd, bb);
+            if (! std::isfinite (dd) || ! std::isfinite (bb)) finite = false;
+            mx = std::max (mx, (double) std::fabs (bb));
+        }
+        CHECK (finite && mx < 2.0, "fuzz: all seven lanes, random settings, 40 s: finite, bass peak %.3f", mx);
+        s.run = false; r.setSettings (s);
+        double tailPeak = 0.0;
+        for (long i = 0; i < (long) (0.5 * fs); ++i) { float dd, bb; r.tick (dd, bb); if (i > (long) (0.1 * fs)) tailPeak = std::max (tailPeak, (double) std::fabs (bb)); }
+        CHECK (tailPeak < 1.0e-4, "after Stop the bass is silent (%.2g)", tailPeak);
+    }
+}
+
 static void testBassSeq()
 {
     // ---- the 28 scales as data
@@ -2102,6 +2372,7 @@ int main()
     testMode27();
     testBassSeq();
     testSeqLanes();
+    testSeqLanes3();
     testCpu();
     std::printf ("engine tests: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

@@ -304,6 +304,8 @@ void HqhButton::paint (juce::Graphics& g)
     const ScopedOrigin origin (this);
     const bool on = down || flashFrames > 0;
     const auto b = getLocalBounds().toFloat();
+    if (! isEnabled()) g.beginTransparencyLayer (dimAlpha);
+    struct EndLayer { juce::Graphics& g; bool on; ~EndLayer() { if (on) g.endTransparencyLayer(); } } endLayer { g, ! isEnabled() };
     if (round)
     {
         HqhDraw::roundButton (g, b, shown, on);
@@ -317,7 +319,7 @@ void HqhButton::paint (juce::Graphics& g)
     }
     g.setColour (on ? lamp() : gold());
     g.drawRoundedRectangle (r, r.getHeight() * 0.5f, on ? 1.1f : 0.7f);
-    textIn (g, shown, font (11.0f, false, 1.2f), r.getCentreX(), r.getCentreY() + 4.0f, text(), juce::Justification::centred);
+    textIn (g, shown, font (small ? 9.5f : 11.0f, false, small ? 1.1f : 1.2f), r.getCentreX(), r.getCentreY() + (small ? 3.5f : 4.0f), text(), juce::Justification::centred);
 }
 
 void HqhButton::mouseDown (const juce::MouseEvent&)
@@ -630,6 +632,23 @@ int HqhLane::cellAt (float x) const
     return juce::jlimit (0, hqh::kSeqSteps - 1, (int) std::floor ((x + (stepPitch - cellW) * 0.5f) / stepPitch));
 }
 
+juce::String HqhLane::cellText (int value) const
+{
+    if (lane == hqh::LaneRatch) return juce::String (value);
+    if (lane == hqh::LaneOct)   return value == 2 ? juce::String ("0") : (value > 2 ? "+" : "") + juce::String (value - 2);
+    if (lane == hqh::LaneCond)  return hqh::kSeqConds[juce::jlimit (0, hqh::kSeqNumConds - 1, value)].name;
+    return juce::String (value);
+}
+
+void HqhLane::stepCell (int step, int direction)
+{
+    const int lo = hqh::seqLaneMin (lane), hi = hqh::seqLaneMax (lane);
+    int v = proc.getSeqValue (proc.getSeqPattern(), lane, step) + (direction < 0 ? -1 : 1);
+    if (v > hi) v = lo;
+    if (v < lo) v = hi;
+    setCell (step, v);
+}
+
 int HqhLane::valueAt (float y) const
 {
     return juce::jlimit (0, 100, juce::roundToInt (100.0f * (1.0f - (y - 1.0f) / (cellH - 2.0f))));
@@ -649,7 +668,16 @@ void HqhLane::resetCell (int step)
 
 void HqhLane::mouseDown (const juce::MouseEvent& e)
 {
-    if (! isEnabled() || e.mods.isRightButtonDown()) return;
+    if (! isEnabled()) return;
+    if (isTextLane())
+    {
+        // a click steps the cell to its next value (right-click or Shift: the one before); dragging then paints that value along
+        lastCell = cellAt (e.position.x);
+        stepCell (lastCell, (e.mods.isRightButtonDown() || e.mods.isShiftDown()) ? -1 : 1);
+        dragValue = proc.getSeqValue (proc.getSeqPattern(), lane, lastCell);
+        return;
+    }
+    if (e.mods.isRightButtonDown()) return;
     lastCell = cellAt (e.position.x);
     setCell (lastCell, valueAt (e.position.y));
 }
@@ -658,7 +686,7 @@ void HqhLane::mouseDrag (const juce::MouseEvent& e)
 {
     if (! isEnabled() || lastCell < 0) return;
     const int cell = cellAt (e.position.x);
-    const int v = valueAt (e.position.y);
+    const int v = isTextLane() ? dragValue : valueAt (e.position.y);
     const int dir = cell >= lastCell ? 1 : -1;
     for (int c = lastCell; c != cell + dir; c += dir)       // every cell passed over gets the value (a fast sweep leaves no gaps)
         setCell (c, v);
@@ -703,6 +731,16 @@ void HqhLane::paint (juce::Graphics& g)
         const float a = inBar ? 1.0f : dimAlpha;
         g.setColour (skirt().withAlpha (a));
         g.fillRoundedRectangle (r, 3.0f);
+        if (isTextLane())
+        {
+            const bool plain = v == hqh::seqLaneDefault (lane);
+            const bool hotCell = c == playing && inBar;
+            g.setColour (hotCell ? lamp() : skirtLine().withAlpha (a));
+            g.drawRoundedRectangle (r, 3.0f, hotCell ? 1.2f : 0.8f);
+            textIn (g, cellText (v), font (9.0f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.2f,
+                    ((plain || ! canPlay) ? faint() : text()).withAlpha (plain ? a * 0.9f : a), juce::Justification::centred);
+            continue;
+        }
         float h = r.getHeight() * (float) v / 100.0f;
         if (lane == hqh::LanePitch) h = juce::jmax (h, 2.0f);                // a bar at the bottom is still a note
         if (h > 0.1f)

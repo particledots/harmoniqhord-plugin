@@ -89,7 +89,7 @@ int HarmoniqhordAudioProcessor::getSeqValue (int pattern, int lane, int step) co
 void HarmoniqhordAudioProcessor::setSeqValue (int pattern, int lane, int step, int value)
 {
     if (pattern < 0 || pattern >= hqh::kSeqPatterns || lane < 0 || lane >= hqh::kSeqLanes || step < 0 || step >= hqh::kSeqSteps) return;
-    seqData[(size_t) hqh::seqIndex (pattern, lane, step)].store ((std::uint8_t) juce::jlimit (0, 100, value), std::memory_order_relaxed);
+    seqData[(size_t) hqh::seqIndex (pattern, lane, step)].store ((std::uint8_t) hqh::seqClamp (lane, value), std::memory_order_relaxed);
 }
 
 void HarmoniqhordAudioProcessor::resetSeqStep (int pattern, int lane, int step)
@@ -106,6 +106,32 @@ hqh::SeqPattern HarmoniqhordAudioProcessor::copySeqPattern (int pattern) const
         for (int st = 0; st < hqh::kSeqSteps; ++st)
             out.v[l][st] = seqData[(size_t) hqh::seqIndex (p, l, st)].load (std::memory_order_relaxed);
     return out;
+}
+
+void HarmoniqhordAudioProcessor::applySeqEdit (int edit)
+{
+    if (edit < 0 || edit >= hqh::kSeqNumEdits) return;
+    const int pat = getSeqPattern();
+    auto p = copySeqPattern (pat);
+    seqUndo = p; seqUndoPattern = pat; seqUndoValid = true;
+    // how many notes the PITCH bar can land on: 7 for the chord, more for a scale (the same pool the bass line reads)
+    int pool[25];
+    const auto c = getChord();
+    const bool useScale = juce::roundToInt (pBassNotes->load (std::memory_order_relaxed)) == 1;
+    const int n = hqh::seqPitchPool (c.rows, useScale, juce::jlimit (0, hqh::kNumScales - 1, juce::roundToInt (pBassScale->load (std::memory_order_relaxed))), pool);
+    hqh::seqApplyEdit (p, edit, seqStepsNow(), n, (std::uint64_t) juce::Time::getMillisecondCounterHiRes() * 7919ULL + (++seqEditCounter) * 104729ULL);
+    for (int l = 0; l < hqh::kSeqLanes; ++l)
+        for (int st = 0; st < hqh::kSeqSteps; ++st)
+            setSeqValue (pat, l, st, p.v[l][st]);
+}
+
+void HarmoniqhordAudioProcessor::undoSeqEdit()
+{
+    if (! seqUndoValid.load()) return;
+    for (int l = 0; l < hqh::kSeqLanes; ++l)
+        for (int st = 0; st < hqh::kSeqSteps; ++st)
+            setSeqValue (seqUndoPattern, l, st, seqUndo.v[l][st]);
+    seqUndoValid = false;
 }
 
 int HarmoniqhordAudioProcessor::getSeqPattern() const
@@ -417,10 +443,10 @@ void HarmoniqhordAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
     state.setProperty ("zoom", zoom.load(), nullptr);
     state.setProperty ("bassSeqShown", seqShown.load() ? 1 : 0, nullptr);
     {
-        // the step lanes of the 16 patterns: 1024 bytes as hex text (not controls, so not in the parameter list)
+        // the step lanes of the 16 patterns: 1792 bytes as hex text (not controls, so not in the parameter list)
         std::uint8_t bytes[hqh::kSeqBytes];
         for (int i = 0; i < hqh::kSeqBytes; ++i) bytes[i] = seqData[(size_t) i].load (std::memory_order_relaxed);
-        state.setProperty ("bassSeqData", "1:" + juce::String::toHexString (bytes, hqh::kSeqBytes, 0), nullptr);
+        state.setProperty ("bassSeqData", "2:" + juce::String::toHexString (bytes, hqh::kSeqBytes, 0), nullptr);
     }
     // the chord as it is now (a chord played from MIDI keys is kept), and Instant off is never saved
     const auto c = getChord();
@@ -458,13 +484,23 @@ void HarmoniqhordAudioProcessor::setStateInformation (const void* data, int size
             if (tree.hasProperty ("bassSeqData"))
             {
                 const auto text = tree["bassSeqData"].toString();
-                if (text.startsWith ("1:"))
+                juce::MemoryBlock mb;
+                if (text.startsWith ("2:"))
                 {
-                    juce::MemoryBlock mb;
                     mb.loadFromHexString (text.substring (2));
                     if ((int) mb.getSize() == hqh::kSeqBytes)
                         for (int i = 0; i < hqh::kSeqBytes; ++i)
-                            seqData[(size_t) i].store ((std::uint8_t) juce::jlimit (0, 100, (int) ((const std::uint8_t*) mb.getData())[i]), std::memory_order_relaxed);
+                            seqData[(size_t) i].store ((std::uint8_t) hqh::seqClamp (i / hqh::kSeqSteps % hqh::kSeqLanes, (int) ((const std::uint8_t*) mb.getData())[i]), std::memory_order_relaxed);
+                }
+                else if (text.startsWith ("1:"))           // a project from 0.5.0: four lanes; the new lanes start at their defaults
+                {
+                    mb.loadFromHexString (text.substring (2));
+                    if ((int) mb.getSize() == hqh::kSeqBytesV1)
+                    {
+                        std::uint8_t out[hqh::kSeqBytes];
+                        hqh::seqUpgradeV1 ((const std::uint8_t*) mb.getData(), out);
+                        for (int i = 0; i < hqh::kSeqBytes; ++i) seqData[(size_t) i].store (out[i], std::memory_order_relaxed);
+                    }
                 }
             }
             if (auto* prm = apvts.getParameter (HqhParams::instantOff)) prm->setValueNotifyingHost (0.0f);

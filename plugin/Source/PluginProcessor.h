@@ -90,12 +90,17 @@ public:
     void setSeqShown (bool b) { seqShown = b; }
 
     // ---- the Sequenced bass's step lanes (milestone 4, second slice) ----------------------------------------------
-    // 16 patterns of four lanes of 16 steps (hqh::SeqPattern), each value 0 to 100. They are saved with the project (property
+    // 16 patterns of seven lanes of 16 steps (hqh::SeqPattern), each value 0 to 100. They are saved with the project (property
     // "bassSeqData") but are not controls, so they cannot be automated; the pattern that plays IS a control (Bass pattern).
     // The panel writes them on the message thread; the audio thread copies the chosen pattern once per block.
     int getSeqValue (int pattern, int lane, int step) const;
     void setSeqValue (int pattern, int lane, int step, int value);
     void resetSeqStep (int pattern, int lane, int step);              // back to the starting value of that step
+    // The four edit buttons (Reverse, Inverse, Transpose, Mutate) act on the chosen pattern, once, for good; the pattern as it was is
+    // kept for one Undo. (Panel only: not controls, not saved.)
+    void applySeqEdit (int edit);
+    void undoSeqEdit();
+    bool canUndoSeqEdit() const { return seqUndoValid.load(); }
     hqh::SeqPattern copySeqPattern (int pattern) const;
     int getSeqPattern() const;                                        // the chosen pattern (the Bass pattern control), 0 to 15
     // The lane step the Sequenced bass read last, for the panel's play marker (-1: nothing is playing from the lanes).
@@ -130,6 +135,10 @@ private:
     std::atomic<float> *pBassSeqOn {}, *pBassRoot {}, *pBassPattern {}, *pBassProb {}, *pBassGate {}, *pBassAccent {};
     std::array<std::atomic<std::uint8_t>, hqh::kSeqBytes> seqData;
     std::atomic<int> seqPlayStep { -1 };
+    hqh::SeqPattern seqUndo;                       // message thread only
+    int seqUndoPattern = 0;
+    std::atomic<bool> seqUndoValid { false };
+    std::uint64_t seqEditCounter = 0;
     void resetSeqData();
     std::atomic<float> hostBpmShown { 0.0f };
     void updateRhythm();                              // tempo, the host's position, the rhythm controls: once per block

@@ -78,10 +78,12 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     const juce::String& getLabel() const { return label; }
+    void setSmall (bool b) { small = b; repaint(); }        // the smaller pill of the sequencer's edit buttons
 
 private:
     juce::String label, shown;
     bool round;
+    bool small = false;
     bool down = false;
     int flashFrames = 0;
 };
@@ -209,11 +211,15 @@ public:
     void setCell (int step, int value);                      // what the mouse does (also used by the check)
     void resetCell (int step);
     int laneIndex() const { return lane; }
+    bool isTextLane() const { return lane == hqh::LaneRatch || lane == hqh::LaneOct || lane == hqh::LaneCond; }   // click-to-step lanes
+    void stepCell (int step, int direction);                 // text lanes: the next (or previous) value of the cell, round the ends
+    juce::String cellText (int value) const;                 // what a text lane writes in a cell
     // A number that changes when what the lane shows changes, so the panel redraws it only then.
     int signature() const;
 private:
     HarmoniqhordAudioProcessor& proc;
     int lane;
     int lastCell = -1;
+    int dragValue = 0;
 };
 

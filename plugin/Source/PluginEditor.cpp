@@ -102,50 +102,15 @@ namespace
     void drawSeqLater (juce::Graphics& g)
     {
         const float a = dimAlpha;
-        // Chain (later). The pattern buttons, Sequenced bass, Root and the Pitch / Prob / Gate / Accent lanes are live (second slice).
+        // Chain (later). The pattern buttons, Sequenced bass, Root, the seven lanes and the four edit buttons are live.
         dimPill (g, { 540.0f, kPatY - 1.0f, 124.0f, 22.0f }, "CHAIN", juce::String::fromUTF8 ("1\xc2\xb7" "3\xc2\xb7" "3\xc2\xb7" "2"));
 
-        // the step lanes: Pitch, Prob, Gate and Accent are live (their own components); the three below are still artwork
-        struct Lane { const char* name; int kind; const char* v[16]; float h[16]; };
-        static const Lane lanes[7] = {
-            { "PITCH",  0, {}, { .35f, .5f, .35f, .7f, .35f, .5f, .9f, .5f, .35f, .5f, .35f, .7f, .35f, .6f, .8f, .5f } },
-            { "PROB",   0, {}, { 1, 1, .75f, 1, 1, .5f, 1, .75f, 1, 1, .75f, 1, 1, .5f, 1, .9f } },
-            { "RATCH",  1, { "1", "1", "1", "2", "1", "1", "1", "3", "1", "1", "1", "2", "1", "1", "1", "4" }, {} },
-            { "GATE",   0, {}, { .6f, .6f, .9f, .4f, .6f, .6f, 1, .4f, .6f, .6f, .9f, .4f, .6f, .6f, 1, .3f } },
-            { "ACCENT", 0, {}, { 1, 0, 0, .6f, 1, 0, 0, .6f, 1, 0, 0, .6f, 1, 0, 0, .6f } },
-            { "OCT",    1, { "0", "0", "0", "+1", "0", "0", "-1", "0", "0", "0", "0", "+1", "0", "0", "-1", "0" }, {} },
-            { "COND",   1, { "-", "-", "1:2", "-", "-", "-", "3:4", "-", "-", "-", "1:2", "-", "-", "-", "!1", "-" }, {} },
-        };
+        // the step lanes are all live (their own components); the panel only writes the names and step numbers
+        static const char* laneNames[7] = { "PITCH", "PROB", "RATCH", "GATE", "ACCENT", "OCT", "COND" };
         for (int c = 0; c < 16; ++c)
             textIn (g, juce::String (c + 1), font (8.5f, false, 0.2f), kLaneX + (float) c * kStepPitch + kStepW * 0.5f, kLaneHeadY + 3.0f, faint().withAlpha (0.6f), juce::Justification::centred);
         for (int l = 0; l < 7; ++l)
-        {
-            const float y = kLaneY + (float) l * kLanePitch;
-            const bool live = l == 0 || l == 1 || l == 3 || l == 4;
-            textIn (g, lanes[l].name, font (9.5f, false, 1.2f), 34.0f, y + 11.5f, live ? muted() : muted().withAlpha (a), juce::Justification::centredLeft);
-            if (live) continue;
-            for (int c = 0; c < 16; ++c)
-            {
-                const auto r = juce::Rectangle<float> (kLaneX + (float) c * kStepPitch, y, kStepW, kLaneH).reduced (0.5f);
-                g.setColour (skirt().withAlpha (a));
-                g.fillRoundedRectangle (r, 3.0f);
-                g.setColour (skirtLine().withAlpha (1.0f));
-                g.drawRoundedRectangle (r, 3.0f, 0.8f);
-                const juce::String t = lanes[l].v[c];
-                const bool quiet = t == "1" || t == "0" || t == "-";
-                textIn (g, t, font (9.0f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.2f, (quiet ? faint() : text()).withAlpha (quiet ? a + 0.3f : a), juce::Justification::centred);
-            }
-        }
-        // branch buttons under the lanes
-        const char* br[4] = { "REVERSE", "INVERSE", "TRANSPOSE", "MUTATE" };
-        const float bx[4] = { 92.0f, 176.0f, 260.0f, 360.0f }, bw[4] = { 78.0f, 78.0f, 94.0f, 78.0f };
-        for (int i = 0; i < 4; ++i)
-        {
-            const auto r = juce::Rectangle<float> (bx[i], kLaneY + 7.0f * kLanePitch + 4.0f, bw[i], 20.0f).reduced (0.5f);
-            g.setColour (gold().withAlpha (a));
-            g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 0.7f);
-            textIn (g, br[i], font (9.5f, false, 1.1f), r.getCentreX(), r.getCentreY() + 3.5f, muted().withAlpha (a), juce::Justification::centred);
-        }
+            textIn (g, laneNames[l], font (9.5f, false, 1.2f), 34.0f, kLaneY + (float) l * kLanePitch + 11.5f, muted(), juce::Justification::centredLeft);
         // the knobs that have no control yet
         dimKnob (g, 580.0f, kKnobRow2, kSeqRing, -70.0f, "SWING");
         dimKnob (g, 740.0f, kKnobRow2, kSeqRing, 0.0f, "LOOP");
@@ -288,23 +253,42 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
         setup (scaleBox,     bassScale,     HqhParams::scaleNames(),     { 320, (int) kMenuY, 200, (int) kMenuH }, scaleAtt);
         setup (notesBox,     bassNotes,     HqhParams::bassNotesNames(), { 584, (int) kMenuY, 110, (int) kMenuH }, notesAtt);
         setup (rootBox,      bassRoot,      HqhParams::bassRootNames(),  { 744, (int) kMenuY, 116, (int) kMenuH }, rootAtt);
-        // second slice: the 16 pattern buttons, Sequenced bass, and the four live step lanes (Pitch, Prob, Gate, Accent)
+        // the 16 pattern buttons, Sequenced bass, the seven step lanes and the edit buttons
         {
             auto& pat = segs (bassPattern, HqhParams::bassPatternNames(), { 150, (int) kPatY, 380, (int) kPatH }, Kind::Grid, 0, 16);
             seqParts.push_back (&pat);
             const int w = (int) std::ceil (HqhSegments::naturalWidth ("SEQUENCED BASS", Kind::Option));
             auto& on = segs (bassSeqOn, { "SEQUENCED BASS" }, { 690, (int) kPatY - 1, w, 26 }, Kind::Option);
             seqParts.push_back (&on);
-            const int laneOf[4] = { hqh::LanePitch, hqh::LaneProb, hqh::LaneGate, hqh::LaneAccent };
-            const int rowOf[4] = { 0, 1, 3, 4 };
-            for (int i = 0; i < 4; ++i)
+            const int rowOf[hqh::kSeqLanes] = { 0, 1, 3, 4, 2, 5, 6 };          // the order down the panel: Pitch, Prob, Ratch, Gate, Accent, Oct, Cond
+            for (int i = 0; i < hqh::kSeqLanes; ++i)
             {
-                lanes[i] = std::make_unique<HqhLane> (proc, laneOf[i]);
+                lanes[i] = std::make_unique<HqhLane> (proc, i);
                 lanes[i]->setTopLeftPosition ((int) kLaneX, (int) std::round (kLaneY + (float) rowOf[i] * kLanePitch));
-                lanes[i]->setComponentID (juce::String ("Lane ") + hqh::kSeqLaneNames[laneOf[i]]);
+                lanes[i]->setComponentID (juce::String ("Lane ") + hqh::kSeqLaneNames[i]);
                 addAndMakeVisible (*lanes[i]);
                 seqParts.push_back (lanes[i].get());
             }
+            // the edit buttons: each acts once, on the chosen pattern; Undo takes back the last one
+            const float bx[4] = { 92.0f, 176.0f, 260.0f, 360.0f }, bw[4] = { 78.0f, 78.0f, 94.0f, 78.0f };
+            const int by = (int) std::round (kLaneY + 7.0f * kLanePitch + 4.0f);
+            auto place = [&] (std::unique_ptr<HqhButton>& b, const char* name, float x, float w)
+            {
+                b = std::make_unique<HqhButton> (name, name, false);
+                b->setSmall (true);
+                b->setBounds ((int) x, by, (int) w, 20);
+                b->setComponentID (juce::String ("Edit ") + name);
+                addAndMakeVisible (*b);
+                seqParts.push_back (b.get());
+            };
+            for (int i = 0; i < hqh::kSeqNumEdits; ++i)
+            {
+                place (editButtons[i], hqh::kSeqEditNames[i], bx[i], bw[i]);
+                editButtons[i]->onPress = [this, i] { proc.applySeqEdit (i); editButtons[i]->flash(); };
+            }
+            place (undoButton, "UNDO", 450.0f, 64.0f);
+            undoButton->onPress = [this] { proc.undoSeqEdit(); undoButton->flash(); };
+            undoButton->setEnabled (false);
         }
     }
 
@@ -472,11 +456,16 @@ void HarmoniqhordPanel::timerCallback()
     const auto& specs = knobSpecs();
     const bool shown = proc.isSeqShown();
     if (shown)
-        for (int i = 0; i < 4; ++i)
+    {
+        for (int i = 0; i < hqh::kSeqLanes; ++i)
         {
             const int ls = lanes[i]->signature();
             if (ls != laneSig[i]) { laneSig[i] = ls; lanes[i]->repaint(); }
         }
+        if (undoButton->isEnabled() != proc.canUndoSeqEdit()) { undoButton->setEnabled (proc.canUndoSeqEdit()); undoButton->repaint(); }
+        for (auto& b : editButtons) b->tick();
+        undoButton->tick();
+    }
     for (size_t i = 0; i < specs.size(); ++i)
         if ((i >= before.size() || before[i] != valueTexts[i]) && knobVisible (specs[i], shown))
             repaint ((int) specs[i].cx - 50, (int) (knobCy (specs[i], shown) + valueDy (specs[i]) - 12), 100, 17);

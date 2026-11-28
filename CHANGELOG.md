@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.0: milestone 4, third slice: Ratch, Oct and Cond lanes, edit buttons (tested in Logic on both Macs, 2026-11-28: works)
+
+- **Three new lanes** under the four from 0.5.0, in the mock-up's order (Pitch, Prob, **Ratch**, Gate, Accent, **Oct**, **Cond**).
+  Click a cell to step it to its next value (right-click or Shift-click: the one before); drag sideways to paint that value
+  across cells; double-click puts a cell back.
+  - **Ratch**: 1 to 4 hits in the step, evenly spaced; each hit is as long as the Gate says (never longer than its own slot).
+    Stop, or Auto bass off, in the middle of a step stops the rest of its hits.
+  - **Oct**: -2 to +2 octaves. A note that would leave the bass range is brought back inside it, keeping its pitch class.
+  - **Cond**: -, 1:2, 2:2, 1:3, 2:3, 3:3, 1:4, 2:4, 3:4, 4:4, !1. A pass is one go through the rhythm's own bar (counted from the
+    bar the host is on), so "1:2" plays every other bar. It is decided from the step count alone, so it is the same on every
+    play and stays locked to the host.
+- **Edit buttons** (Reverse, Inverse, Transpose, Mutate) act once, on the pattern that is chosen, for good. **Undo** takes back
+  the last one. Reverse flips the steps the rhythm uses, in every lane. Inverse turns Pitch upside down inside its own range
+  and the octaves round. Transpose moves every Pitch up one note of the chord's (or scale's) notes, round at the top. Mutate
+  gives about 60% of the notes a new pitch and about 25% of the gates a new length or an on / off, differently each time.
+- **No new controls.** The lanes are saved with the project (a new saved form with seven lanes; a project from 0.5.0 opens with
+  its four lanes kept and the new ones at their starting values: one hit, no shift, every pass). The 47 control ids and the
+  hidden-panel layout are unchanged. With the new lanes at their starting values the bass is exactly the 0.5.0 bass.
+- Still dimmed artwork: Chain, Swing, Loop, Roll.
+- Engine self-test: 1479 checks (52 new).
+- Tested: M4 Mac mini (Logic 11.2.2) and Intel Mac (Logic 10.7.8): Ratch, Oct, Cond, Mutate / Undo, Reverse, Transpose, save and reopen all as described. Intel CPU under 10%. Feedback: the cells are small and hard to see while editing.
+
 ## 0.5.0: milestone 4, second slice: the step lanes of the Bass sequencer (tested in Logic on both Macs, 2026-11-28: works)
 
 - **Sequenced bass** (new switch beside the pattern buttons). Off (the default) the bass is exactly the 0.4.0 bass. On, the auto

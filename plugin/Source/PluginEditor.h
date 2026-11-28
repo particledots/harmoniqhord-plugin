@@ -38,7 +38,9 @@ public:
     juce::ComboBox& getScaleBox() { return scaleBox; }
     juce::ComboBox& getNotesBox() { return notesBox; }
     juce::ComboBox& getRootBox() { return rootBox; }
-    HqhLane& getLane (int i) { return *lanes[i]; }      // 0 Pitch, 1 Prob, 2 Gate, 3 Accent
+    HqhLane& getLane (int i) { return *lanes[i]; }
+    HqhButton& getEditButton (int i) { return *editButtons[i]; }       // 0 Reverse, 1 Inverse, 2 Transpose, 3 Mutate
+    HqhButton& getUndoButton() { return *undoButton; }      // by lane number: 0 Pitch, 1 Prob, 2 Gate, 3 Accent, 4 Ratch, 5 Oct, 6 Cond
     int panelHeight() const { return HqhStyle::panelHeightFor (proc.isSeqShown()); }
     void applyLayout();                               // places everything for the shown / hidden state
     void refreshTexts() { updateTexts(); }
@@ -90,8 +92,10 @@ private:
     HqhToggle seqToggle { "BASS SEQ", true };
     juce::ComboBox directionBox, scaleBox, notesBox, rootBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> directionAtt, scaleAtt, notesAtt, rootAtt;
-    std::unique_ptr<HqhLane> lanes[4];                // Pitch, Prob, Gate, Accent
-    int laneSig[4] = { 0, 0, 0, 0 };
+    std::unique_ptr<HqhLane> lanes[7];                // by lane number: Pitch, Prob, Gate, Accent, Ratch, Oct, Cond
+    int laneSig[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    std::unique_ptr<HqhButton> editButtons[4];        // Reverse, Inverse, Transpose, Mutate
+    std::unique_ptr<HqhButton> undoButton;
     std::vector<juce::Component*> seqParts;           // the second slice's controls: only there when the section is shown
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> lowParts;     // Rhythm's controls and where they sit with the section hidden
 

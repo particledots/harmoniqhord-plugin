@@ -201,23 +201,32 @@ namespace
 {
     // The note the step lanes give for lane step `i` (before Vary): the chance, the pitch, the gate and the strength of that step.
     // The chance is drawn from the seed and the step count k, so it is the same on every play.
-    BassNote seqBase (const BassSettings& s, int i, long long k, int root, int rows, std::uint64_t key)
+    // L = the rhythm's bar length in steps: a "pass" of the Cond lane is one bar, counted from the step count k.
+    bool seqCondOk (const BassSettings& s, int st, long long k, int L)
+    {
+        return seqCondPasses (s.seq.v[LaneCond][st], seqFloorDiv (k, (long long) std::max (1, L)));
+    }
+
+    BassNote seqBase (const BassSettings& s, int i, long long k, int L, int root, int rows, std::uint64_t key)
     {
         const int st = std::clamp (i, 0, kSeqSteps - 1);
         BassNote n;
         const double p = std::clamp ((double) s.seq.v[LaneProb][st] / 100.0 * std::clamp ((double) s.prob, 0.0, 1.0), 0.0, 1.0);
-        n.play = p >= 1.0 ? true : (p <= 0.0 ? false : unitRandom (key, 13, k) < p);
-        n.midi = seqPitchMidi (s.seq.v[LanePitch][st], root, rows, s.notes == BassNotesScale, s.scale, s.scaleRoot);
+        n.play = seqCondOk (s, st, k, L) && (p >= 1.0 ? true : (p <= 0.0 ? false : unitRandom (key, 13, k) < p));
+        n.midi = seqApplyOctave (seqPitchMidi (s.seq.v[LanePitch][st], root, rows, s.notes == BassNotesScale, s.scale, s.scaleRoot),
+                                 s.seq.v[LaneOct][st]);
         n.gate = seqGateSteps (s.seq.v[LaneGate][st], s.gateAmt);
         n.level = seqLevel (s.seq.v[LaneAccent][st], s.accentAmt);
+        n.ratchet = seqRatchetOf (s.seq.v[LaneRatch][st]);
         return n;
     }
 
-    // Does lane step i have any chance of playing? (Vary looks ahead for the note that comes next; it ignores the dice.)
-    bool seqCanPlay (const BassSettings& s, int i)
+    // Does lane step i have any chance of playing at step count k? (Vary looks ahead for the note that comes next; it ignores the dice,
+    // but not the condition: that is known for every step count.)
+    bool seqCanPlay (const BassSettings& s, int i, long long k, int L)
     {
         const int st = std::clamp (i, 0, kSeqSteps - 1);
-        return (double) s.seq.v[LaneProb][st] * std::clamp ((double) s.prob, 0.0, 1.0) > 0.0;
+        return seqCondOk (s, st, k, L) && (double) s.seq.v[LaneProb][st] * std::clamp ((double) s.prob, 0.0, 1.0) > 0.0;
     }
 }
 
@@ -229,7 +238,7 @@ BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const B
     const int sroot = s.scaleRoot >= 0 ? s.scaleRoot % 12 : root;      // the root of the scale: the Root menu, or the chord's
     BassNote out;
     if (s.seqOn)
-        out = seqBase (s, idx, k, root, rows, key);
+        out = seqBase (s, idx, k, L, root, rows, key);
     else
     {
         const char letter = d.bass[idx];
@@ -278,7 +287,7 @@ BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const B
                 const int ni = bassStepIndex (k + j, L, s);
                 if (s.seqOn)
                 {
-                    if (seqCanPlay (s, ni)) { target = seqBase (s, ni, k + j, root, rows, key).midi; break; }
+                    if (seqCanPlay (s, ni, k + j, L)) { target = seqBase (s, ni, k + j, L, root, rows, key).midi; break; }
                 }
                 else
                 {
@@ -295,7 +304,7 @@ BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const B
             out.midi = kBassBase + root + pool[std::min (n - 1, (int) (u * n))];
         }
         out.midi = fold (out.midi);
-        if (s.seqOn) { out.gate = 1.0f; out.level = seqPlainLevel (s.accentAmt); }     // an added note is one step long and plain
+        if (s.seqOn) { out.gate = 1.0f; out.level = seqPlainLevel (s.accentAmt); out.ratchet = 1; }     // an added note is one step long, plain, struck once
     }
     return out;
 }
