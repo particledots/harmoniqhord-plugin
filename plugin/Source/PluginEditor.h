@@ -1,4 +1,4 @@
-// The HarmoniQhord panel, laid out at 880 x 660 units in the Anamnesis "gold sections" look and scaled to the window by
+// The HarmoniQhord panel, laid out at 880 x 660 units (931 with the Bass sequencer section shown) in the Anamnesis "gold sections" look and scaled to the window by
 // the Zoom menu (75% to 200%).
 //
 // Drawing is split in two so the panel stays light:
@@ -29,13 +29,30 @@ public:
     static bool dimmedIn27 (const juce::String& id);
     void syncMode();                                  // notices a change of mode (the 30-a-second timer calls it; the check too)
     HqhButton* getInstantOff() { return instantOffButton; }
+    // The Bass sequencer section (milestone 4): shown or hidden by the BASS SEQ switch in the header. Hidden, Rhythm and Keyboard
+    // sit where they sat in 0.3.0; shown, they sit seqExtra units lower. A change of layout calls onLayoutChanged (the editor
+    // then resizes the window).
+    std::function<void()> onLayoutChanged;
+    HqhToggle& getSeqToggle() { return seqToggle; }
+    juce::ComboBox& getDirectionBox() { return directionBox; }
+    juce::ComboBox& getScaleBox() { return scaleBox; }
+    juce::ComboBox& getNotesBox() { return notesBox; }
+    int panelHeight() const { return HqhStyle::panelHeightFor (proc.isSeqShown()); }
+    void applyLayout();                               // places everything for the shown / hidden state
     void refreshTexts() { updateTexts(); }
     const juce::String& getChordName() const { return chordName; }
     static juce::String chordNameFor (int root, int rows);
     // Areas redrawn 30 times a second (panel units)
     static juce::Array<juce::Rectangle<int>> liveAreas();
     // All controls' places, for the check program
-    struct KnobSpec { const char* id; const char* name; float cx, cy; int dim; };   // dim: 0 live, 2 = later (1 was Rhythm, now live)
+    // dim: 0 live, 2 = later (1 was Rhythm, now live). group: 0 always where it is, 1 = in the Bass sequencer section (only there
+    // when it is shown), 2 = in the lower rows (Rhythm, Keyboard: moves down when the section is shown). cy is the place with the
+    // section hidden. ring: the knob's gold ring (31 = the usual knob; the Bass sequencer's are smaller).
+    struct KnobSpec { const char* id; const char* name; float cx, cy; int dim; int group = 0; float ring = 31.0f; };
+    static float knobCy (const KnobSpec& k, bool seqShown) { return k.cy + ((k.group == 2 && seqShown) ? (float) HqhStyle::seqExtra : 0.0f); }
+    static bool knobVisible (const KnobSpec& k, bool seqShown) { return k.group != 1 || seqShown; }
+    static float nameDy (const KnobSpec& k) { return 50.0f * k.ring / 31.0f; }
+    static float valueDy (const KnobSpec& k) { return 64.0f * k.ring / 31.0f; }
     static const std::vector<KnobSpec>& knobSpecs();
     static constexpr float kRing = 31.0f;
 
@@ -54,6 +71,7 @@ private:
     void applyMode();
     bool knobDimmed (const KnobSpec&) const;
     void paintBackdrop (juce::Graphics&);
+    void resized() override;
 
     HarmoniqhordAudioProcessor& proc;
     HqhLookAndFeel lnf;
@@ -67,6 +85,10 @@ private:
     HqhButton* instantOffButton = nullptr;
     std::unique_ptr<HqhButton> instantOffOwned;
     juce::ComboBox zoomMenu;
+    HqhToggle seqToggle { "BASS SEQ", true };
+    juce::ComboBox directionBox, scaleBox, notesBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> directionAtt, scaleAtt, notesAtt;
+    std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> lowParts;     // Rhythm's controls and where they sit with the section hidden
 
     std::vector<juce::String> valueTexts;     // one per knob spec
     juce::String chordName;
@@ -81,7 +103,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     HarmoniqhordPanel& getPanel() { return panel; }
-    void applyZoom (int zoomIndex);
+    void applyZoom (int zoomIndex);                   // also the place that sizes the window to the panel
 
 private:
     HarmoniqhordAudioProcessor& proc;

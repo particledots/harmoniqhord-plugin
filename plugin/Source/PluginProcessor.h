@@ -82,6 +82,11 @@ public:
     int getZoom() const { return zoom.load(); }
     void setZoom (int z) { zoom = juce::jlimit (0, kNumZooms - 1, z); }
 
+    // Whether the Bass sequencer section is shown on the panel (milestone 4). A panel setting only: it is saved with the project
+    // but is not a control, so it cannot be automated, and it does not decide whether the bass plays.
+    bool isSeqShown() const { return seqShown.load(); }
+    void setSeqShown (bool b) { seqShown = b; }
+
 private:
     struct GuiEvent { enum Type { PlateOn, PlateOff, ChordDown, ChordUp, InstantOff } type = PlateOn; int a = 0, b = 0; };
     void pushEvent (const GuiEvent&);
@@ -97,12 +102,14 @@ private:
     juce::AudioProcessorValueTreeState apvts;
     hqh::Engine engine;
     std::atomic<int> zoom { kDefaultZoom };
+    std::atomic<bool> seqShown { true };
 
     std::atomic<float> *pVolume {}, *pTune {}, *pVoice1 {}, *pVoice2 {}, *pSustain {}, *pChordVol {}, *pRoot {}, *pMajor {}, *pMinor {},
                        *pSeventh {}, *pHold {}, *pInstantOff {}, *pHeld {}, *pVelocity {}, *pOctave {}, *pTilt {}, *pSmear {},
                        *pVibRate {}, *pVibDepth {}, *pBright {}, *pChordNotes {}, *pQuality {};
     std::atomic<float> *pMode {}, *pRhythm27 {}, *pRhythm27b {};
     std::atomic<float> *pRhythmVol {}, *pTempo {}, *pTempoSync {}, *pRhythm84 {}, *pRun {}, *pSyncStart {}, *pAutoBass {}, *pBassVol {};
+    std::atomic<float> *pBassVary {}, *pBassDirection {}, *pBassScale {}, *pBassNotes {}, *pBassSeed {};
     std::atomic<float> hostBpmShown { 0.0f };
     void updateRhythm();                              // tempo, the host's position, the rhythm controls: once per block
 

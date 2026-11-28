@@ -1,0 +1,64 @@
+// The bass line of the Auto bass, as a pure function of the step count (milestone 4, first slice). Plain C++17, no JUCE.
+//
+// What it does. Every bass step of the chosen rhythm (the letters R T F S O of its "bass" row) is one slot. Four controls shape
+// what each slot plays:
+//
+//   Direction  the order the slots of the bar are read in. Forward is the rhythm as written. Pendulum, Drunk walk, Random
+//              no-repeat and Chance mix are the play orders carried over from Fractal-Garden / Dotriaconta-tone (Bryn's own code).
+//   Vary       how often a slot is changed: a note dropped, a note moved, or a note added on a rest. 0 = never (the line is exactly
+//              the rhythm's). The first slot of every bar is never touched. Kick, snare and the other drums are never touched.
+//   Notes      the pool for the changes: "Chord only" (chord notes) or "Chord + scale" (a moved note shifts one step of the scale;
+//              an added note is a passing note, a scale step above or below the note that comes next).
+//   Scale      one of 28 scales, rooted on the chord's root.
+//   Seed       the dice. The same seed gives the same line every time.
+//
+// Everything is a pure function of the step count k (steps since the start of the song's grid when the host is playing, since
+// Start otherwise): there is no state, so the result is the same whatever the block size, after a loop or a jump, and in every
+// instance with the same settings. That is what keeps it locked to the host.
+
+#pragma once
+
+#include "RhythmPatterns.h"
+#include "Scales.h"
+
+#include <cstdint>
+
+namespace hqh
+{
+    inline constexpr int kBassBase = 36;           // the bass is the chord's root in MIDI 36 .. 47 (+ up to an octave)
+    inline constexpr int kBassLowest = 28;         // changed notes are folded into this range (octaves)
+    inline constexpr int kBassHighest = 70;
+
+    enum Direction { DirForward = 0, DirPendulum = 1, DirDrunk = 2, DirRandomNoRepeat = 3, DirChanceMix = 4 };
+    // The ORDER of these lists is frozen: they are the menus of the Bass direction and Bass notes controls.
+    inline constexpr const char* kDirectionNames[] = { "Forward", "Pendulum", "Drunk walk", "Random no-repeat", "Chance mix" };
+    inline constexpr int kNumDirections = (int) (sizeof (kDirectionNames) / sizeof (kDirectionNames[0]));
+
+    enum BassNotes { BassNotesChord = 0, BassNotesScale = 1 };
+    inline constexpr const char* kBassNotesNames[] = { "Chord only", "Chord + scale" };
+    inline constexpr int kNumBassNotes = 2;
+
+    inline constexpr int kBassSeedMax = 999;
+
+    struct BassSettings
+    {
+        int direction = DirForward;
+        float vary = 0.0f;               // 0 to 1
+        int seed = 0;                    // 0 to kBassSeedMax
+        int scale = 0;                   // index into kScaleNames
+        int notes = BassNotesChord;
+        // the plain bass of milestone 2 and 3: nothing changes
+        bool isPlain() const { return direction == DirForward && vary <= 0.0f; }
+    };
+
+    struct BassNote { bool play = false; int midi = 0; };
+
+    // The semitones above the chord's root of a bass letter (R T F S O).
+    int bassOffsetOf (char letter, int rows);
+
+    // Which step of the pattern's bass row slot k reads (0 .. steps - 1). k may be negative (a count-in before bar 1).
+    int bassStepIndex (long long k, int steps, const BassSettings&);
+
+    // What slot k plays for a chord (root = pitch class 0 .. 11, rows = the chord type bits): a note or a rest.
+    BassNote bassSlot (const PatternDef&, long long k, int root, int rows, const BassSettings&);
+}

@@ -27,9 +27,13 @@ namespace HqhStyle
 
     inline constexpr float dimAlpha = 0.38f;        // a control that does not exist yet (Rhythm, Keyboard, 27 chord)
 
-    // The panel is designed at 880 x 660 units and scaled to the window (the Zoom menu).
+    // The panel is designed at 880 x 660 units and scaled to the window (the Zoom menu). With the Bass sequencer section shown
+    // (milestone 4) it is seqExtra units taller: the section sits above Rhythm and Keyboard and pushes them down. Hidden, the
+    // panel is exactly the 0.3.0 panel.
     inline constexpr int panelW = 880;
     inline constexpr int panelH = 660;
+    inline constexpr int seqExtra = 271;
+    inline constexpr int panelHeightFor (bool seqShown) { return seqShown ? panelH + seqExtra : panelH; }
 
     // The title "HARMONIQHORD" is centred at x = titleCentre and must stay between titleLeft and titleRight at every zoom
     // (inside the two gold ornament lines; checked by HarmoniqhordCheck, also in the drawn pixels).

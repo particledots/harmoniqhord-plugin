@@ -22,6 +22,7 @@ HarmoniqhordAudioProcessor::HarmoniqhordAudioProcessor()
     pMode = p (mode); pRhythm27 = p (rhythm27); pRhythm27b = p (rhythm27b);
     pRhythmVol = p (rhythmVolume); pTempo = p (tempo); pTempoSync = p (tempoSync); pRhythm84 = p (rhythm84);
     pRun = p (rhythmRun); pSyncStart = p (syncStart); pAutoBass = p (autoBass); pBassVol = p (bassVolume);
+    pBassVary = p (bassVary); pBassDirection = p (bassDirection); pBassScale = p (bassScale); pBassNotes = p (bassNotes); pBassSeed = p (bassSeed);
     engine.setParams (readParams());
     engine.prepare (48000.0);
 }
@@ -95,6 +96,11 @@ void HarmoniqhordAudioProcessor::updateRhythm()
     s.run = pRun->load() > 0.5f;
     s.syncStart = pSyncStart->load() > 0.5f;
     s.autoBass = pAutoBass->load() > 0.5f;
+    s.bass.vary = juce::jlimit (0.0f, 1.0f, pBassVary->load());
+    s.bass.direction = juce::jlimit (0, hqh::kNumDirections - 1, juce::roundToInt (pBassDirection->load()));
+    s.bass.scale = juce::jlimit (0, hqh::kNumScales - 1, juce::roundToInt (pBassScale->load()));
+    s.bass.notes = juce::roundToInt (pBassNotes->load()) == 1 ? hqh::BassNotesScale : hqh::BassNotesChord;
+    s.bass.seed = juce::jlimit (0, hqh::kBassSeedMax, juce::roundToInt (pBassSeed->load()));
     s.bpm = (follow && haveTempo) ? hostBpm : (double) pTempo->load();
     engine.setHostTransport (follow && playing && havePpq, ppq * 4.0);      // (ppq counts quarter notes; steps are sixteenths)
     engine.setRhythm (s);
@@ -334,6 +340,7 @@ void HarmoniqhordAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
 {
     auto state = apvts.copyState();
     state.setProperty ("zoom", zoom.load(), nullptr);
+    state.setProperty ("bassSeqShown", seqShown.load() ? 1 : 0, nullptr);
     // the chord as it is now (a chord played from MIDI keys is kept), and Instant off is never saved
     const auto c = getChord();
     const bool useEffective = lastParamChord.load() != -1;       // (before the first block the controls are the truth)
@@ -364,6 +371,7 @@ void HarmoniqhordAudioProcessor::setStateInformation (const void* data, int size
             const auto tree = juce::ValueTree::fromXml (*xml);
             apvts.replaceState (tree);
             if (tree.hasProperty ("zoom")) setZoom ((int) tree["zoom"]);
+            setSeqShown (tree.hasProperty ("bassSeqShown") ? ((int) tree["bassSeqShown"] != 0) : true);       // (projects from before milestone 4: shown)
             if (auto* prm = apvts.getParameter (HqhParams::instantOff)) prm->setValueNotifyingHost (0.0f);
             if (auto* prm = apvts.getParameter (HqhParams::rhythmRun)) prm->setValueNotifyingHost (0.0f);      // a project never opens with the drums running
             // the plate follows the chord that was saved

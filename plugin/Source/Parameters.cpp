@@ -1,6 +1,7 @@
 #include "Parameters.h"
 #include <harmoniqhord/Chords.h>
 #include <harmoniqhord/Params.h>
+#include <harmoniqhord/BassLine.h>
 
 namespace HqhParams
 {
@@ -13,21 +14,21 @@ namespace
 
     juce::String signedInt (int v) { return (v > 0 ? "+" : "") + juce::String (v); }
 
-    void addFloat (Layout& l, const char* id, const char* name, float lo, float hi, float def, TextFn text = percent)
+    void addFloat (Layout& l, const char* id, const char* name, float lo, float hi, float def, TextFn text = percent, int version = 1)
     {
         l.add (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (lo, hi, 0.0f), def,
+            juce::ParameterID { id, version }, name, juce::NormalisableRange<float> (lo, hi, 0.0f), def,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction (std::move (text))));
     }
-    void addInt (Layout& l, const char* id, const char* name, int lo, int hi, int def, std::function<juce::String (int, int)> text)
+    void addInt (Layout& l, const char* id, const char* name, int lo, int hi, int def, std::function<juce::String (int, int)> text, int version = 1)
     {
         l.add (std::make_unique<juce::AudioParameterInt> (
-            juce::ParameterID { id, 1 }, name, lo, hi, def,
+            juce::ParameterID { id, version }, name, lo, hi, def,
             juce::AudioParameterIntAttributes().withStringFromValueFunction (std::move (text))));
     }
-    void addChoice (Layout& l, const char* id, const char* name, const juce::StringArray& items, int def)
+    void addChoice (Layout& l, const char* id, const char* name, const juce::StringArray& items, int def, int version = 1)
     {
-        l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, 1 }, name, items, def));
+        l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, version }, name, items, def));
     }
     void addBool (Layout& l, const char* id, const char* name, bool def)
     {
@@ -43,6 +44,10 @@ juce::StringArray rootNames()
 }
 juce::StringArray rhythm84Names() { return { "Rock 1", "Rock 2", "Disco", "Latin", "Country", "March", "Tango", "Blues", "Swing", "Waltz" }; }
 juce::StringArray rhythm27Names() { return { "Rock", "Waltz", "Slow Rock", "Latin", "Fox Trot", "Swing" }; }
+
+juce::StringArray directionNames() { juce::StringArray a; for (const char* n : hqh::kDirectionNames) a.add (n); return a; }
+juce::StringArray scaleNames()     { juce::StringArray a; for (const char* n : hqh::kScaleNames) a.add (n); return a; }
+juce::StringArray bassNotesNames() { juce::StringArray a; for (const char* n : hqh::kBassNotesNames) a.add (n); return a; }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
@@ -100,6 +105,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     addFloat (l, keyboardVolume, "Keyboard vol", 0.0f, 1.0f, 0.0f);
     addInt (l, keyboardOctave, "Keyboard octave", -1, 1, 0, [] (int v, int) { return signedInt (v); });
     addInt (l, transpose, "Transpose", -11, 11, 0, [] (int v, int) { return signedInt (v) + " st"; });
+    // milestone 4, the bass sequencer's first slice: appended at the end, ParameterID version 2 (the 36 above never change)
+    addFloat (l, bassVary, "Bass vary", 0.0f, 1.0f, 0.0f, percent, 2);
+    addChoice (l, bassDirection, "Bass direction", directionNames(), hqh::DirForward, 2);
+    addChoice (l, bassScale, "Bass scale", scaleNames(), 0, 2);
+    addChoice (l, bassNotes, "Bass notes", bassNotesNames(), hqh::BassNotesChord, 2);
+    addInt (l, bassSeed, "Bass seed", 0, hqh::kBassSeedMax, 0, [] (int v, int) { return juce::String (v); }, 2);
     return l;
 }
 }

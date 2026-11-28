@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "BassLine.h"
 #include "Chords.h"
 #include "Params.h"
 #include "RhythmPatterns.h"
@@ -34,6 +35,7 @@ namespace hqh
         bool syncStart = false;
         bool autoBass = false;
         double bpm = 120.0;
+        BassSettings bass;          // the bass sequencer's first slice (milestone 4): Direction, Vary, Notes, Scale, Seed
     };
 
     // What happened (read by the self-test and the panel; never by the sound).
@@ -100,9 +102,10 @@ namespace hqh
         void start();
         void fire (int layer, int step);
         void trigger (int drum, float vel);
-        void triggerBass (char letter);
+        void triggerBassMidi (int midi);
         int firstStepAtOrAfter (int layer, double pos) const;
         void resyncNext();                                   // each layer's next step, from pos_
+        void rebasePass();                                   // the step count at the start of the pass the clock is in
         void applyLayers (bool mode27, int a, int b);        // choose the rhythm(s); works out the common cycle
         const PatternDef& layer (int i) const { return *layerPat_[i]; }
         int steps() const { return cycle_; }                 // the common cycle of the chosen rhythm(s), in steps
@@ -122,6 +125,10 @@ namespace hqh
         bool hostLock_ = false;
         double hostSteps_ = 0.0;
         long stabLeft_ = 0;
+        // The bass sequencer reads slot k = passBase_ + (step within the cycle). With the host locked passBase_ is the host's own
+        // step count at the start of the pass (so it follows loops and jumps); free-running it counts passes since Start.
+        long long passBase_ = 0;
+        BassSettings bassSet_;
 
         int root_ = 0, rows_ = RowMajor;
         bool chordActive_ = true;

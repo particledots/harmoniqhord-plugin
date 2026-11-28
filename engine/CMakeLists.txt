@@ -4,6 +4,7 @@
 add_library(harmoniqhord_engine STATIC
     src/Engine.cpp
     src/Rhythm.cpp
+    src/BassLine.cpp
 )
 
 target_include_directories(harmoniqhord_engine PUBLIC include)

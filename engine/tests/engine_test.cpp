@@ -22,11 +22,16 @@
 //  14. The 27-chord mode (milestone 3): the six rhythms as data, nine roots and three types, 12 bars with the 13th silent, the
 //      measured pitch of every bar, one voice, chord memory that latches the organ, the fade when the mode changes, two
 //      rhythms together (the common cycle, bass from the first, a host lock over the cycle), and the 60 s fuzz with mode flips.
+//  15. The bass sequencer, first slice (milestone 4): the 28 scales as data, the five play orders, the plain bass is note for note
+//      the milestone 3 bass, Vary (nested, never the first slot of a bar, chord notes or scale notes, seeded), the drums untouched,
+//      the bass read from the step count (free-running, locked to a host, after a loop and a jump), and a fuzz.
 
+#include "harmoniqhord/BassLine.h"
 #include "harmoniqhord/Chords.h"
 #include "harmoniqhord/Engine.h"
 #include "harmoniqhord/ParamIds.h"
 #include "harmoniqhord/Params.h"
+#include "harmoniqhord/Scales.h"
 
 #include <chrono>
 #include <cmath>
@@ -769,21 +774,39 @@ static void testCpu()
 
 // ------------------------------------------------------------------------------------------------ 11. frozen ids
 
+static std::vector<std::string> readLines (const std::string& path)
+{
+    std::ifstream f (path);
+    std::vector<std::string> v;
+    for (std::string line; std::getline (f, line);)
+    {
+        while (! line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (! line.empty()) v.push_back (line);
+    }
+    return v;
+}
+
 static void testFrozenIds()
 {
-    std::ifstream f (std::string (HQH_GOLDEN_DIR) + "/params-1.txt");
-    CHECK (f.good(), "check/golden/params-1.txt exists");
-    std::vector<std::string> golden;
-    for (std::string line; std::getline (f, line);) if (! line.empty()) golden.push_back (line);
-    CHECK ((int) golden.size() == kNumParams, "%d ids in the golden file", (int) golden.size());
-    int same = 0;
-    for (int i = 0; i < kNumParams && i < (int) golden.size(); ++i)
+    const auto g1 = readLines (std::string (HQH_GOLDEN_DIR) + "/params-1.txt");
+    const auto g2 = readLines (std::string (HQH_GOLDEN_DIR) + "/params-2.txt");
+    CHECK (! g1.empty() && ! g2.empty(), "check/golden/params-1.txt and params-2.txt exist");
+    CHECK ((int) g1.size() == kNumParamsV1, "%d ids in params-1.txt", (int) g1.size());
+    CHECK ((int) g2.size() == kNumParams, "%d ids in params-2.txt", (int) g2.size());
+    int same1 = 0, same2 = 0;
+    for (int i = 0; i < kNumParamsV1 && i < (int) g1.size(); ++i)
     {
-        if (golden[(size_t) i] == kParamIds[i]) ++same;
-        else std::printf ("id %d differs: golden %s, now %s\n", i, golden[(size_t) i].c_str(), kParamIds[i]);
+        if (g1[(size_t) i] == kParamIds[i]) ++same1;
+        else std::printf ("id %d differs: golden %s, now %s\n", i, g1[(size_t) i].c_str(), kParamIds[i]);
     }
-    CHECK (same == kNumParams, "control ids: %d of %d identical to the first build", same, kNumParams);
-    std::printf ("control ids: %d of %d identical to check/golden/params-1.txt\n", same, kNumParams);
+    for (int i = 0; i < kNumParams && i < (int) g2.size(); ++i)
+    {
+        if (g2[(size_t) i] == kParamIds[i]) ++same2;
+        else std::printf ("id %d differs: golden %s, now %s\n", i, g2[(size_t) i].c_str(), kParamIds[i]);
+    }
+    CHECK (same1 == kNumParamsV1, "control ids: %d of %d of the first build are identical", same1, kNumParamsV1);
+    CHECK (same2 == kNumParams, "control ids: %d of %d identical to params-2.txt", same2, kNumParams);
+    std::printf ("control ids: %d of %d identical to check/golden/params-1.txt, %d of %d to params-2.txt\n", same1, kNumParamsV1, same2, kNumParams);
 }
 
 
@@ -1496,6 +1519,433 @@ static void testMode27()
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------ 15. the bass sequencer (milestone 4)
+
+static const PatternDef& anyPattern (int i) { return i < kNumRhythms84 ? kPatterns84[i] : kPatterns27[i - kNumRhythms84]; }
+static long long posModLL (long long a, long long m) { return ((a % m) + m) % m; }
+
+// The bass offsets exactly as milestones 2 and 3 wrote them (a second, independent copy of the rule, so this test cannot agree
+// with a broken change by sharing its code).
+static int oldBassOffset (char letter, int rows)
+{
+    const int r = normaliseRows (rows);
+    switch (letter)
+    {
+        case 'T': return chordShape (r).three[1];
+        case 'F': return r == 3 ? 6 : (r == 7 ? 8 : 7);
+        case 'S': return 9;
+        case 'O': return 12;
+        default:  return 0;
+    }
+}
+
+// What the plain bass of milestones 2 and 3 played on a step of a pattern: the letter's note, or a rest.
+static BassNote plainNote (const PatternDef& d, int step, int root, int rows)
+{
+    BassNote n;
+    const char c = d.bass[step];
+    n.play = c != '.';
+    n.midi = 36 + root + (n.play ? oldBassOffset (c, rows) : 0);
+    return n;
+}
+
+static bool sameNote (const BassNote& a, const BassNote& b) { return a.play == b.play && (! a.play || a.midi == b.midi); }
+
+static void testBassSeq()
+{
+    // ---- the 28 scales as data
+    {
+        CHECK (kNumScales == 28, "28 scales (%d)", kNumScales);
+        CHECK (std::string (kScaleNames[0]) == "Major (Ionian)" && std::string (kScaleNames[17]) == "Minor Pentatonic"
+               && std::string (kScaleNames[27]) == "Chromatic" && std::string (kScaleNames[26]) == "Prometheus", "scale names and order are the Fractal-Garden list");
+        const int size[28] = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 5, 6, 5, 5, 5, 5, 6, 8, 8, 6, 12 };
+        int badRoot = 0, badSize = 0;
+        for (int sc = 0; sc < kNumScales; ++sc)
+        {
+            if ((scaleMask (sc) & 1u) == 0 || scaleMask (sc) >= 4096u) ++badRoot;
+            if (scaleSize (sc) != size[sc]) { ++badSize; std::printf ("  scale %d has %d notes, expected %d\n", sc, scaleSize (sc), size[sc]); }
+        }
+        CHECK (badRoot == 0 && badSize == 0, "every scale has its root and the right number of notes (%d, %d wrong)", badRoot, badSize);
+        CHECK (scaleMask (0) == ((1u << 0) | (1u << 2) | (1u << 4) | (1u << 5) | (1u << 7) | (1u << 9) | (1u << 11)), "Major is 0 2 4 5 7 9 11");
+        CHECK (scaleMask (17) == ((1u << 0) | (1u << 3) | (1u << 5) | (1u << 7) | (1u << 10)), "Minor Pentatonic is 0 3 5 7 10");
+        CHECK (stepInScale (0, 0, 60, 1) == 62 && stepInScale (0, 0, 60, -1) == 59, "C major: a step above C is D, below is B");
+        CHECK (stepInScale (17, 9, 57, 1) == 60 && stepInScale (17, 9, 57, -1) == 55, "A minor pentatonic: above A is C, below is G");
+        CHECK (stepInScale (0, 0, 61, 1) == 62 && stepInScale (0, 0, 61, -1) == 60, "a note outside the scale goes to the next scale note either way");
+        CHECK (stepInScale (27, 5, 50, 1) == 51 && stepInScale (27, 5, 50, -1) == 49, "Chromatic: one semitone");
+    }
+
+    // ---- the play orders
+    {
+        BassSettings b;
+        int badForward = 0;
+        for (int L : { 8, 12, 16 })
+            for (long long k = -40; k < 200; ++k)
+                if (bassStepIndex (k, L, b) != (int) posModLL (k, L)) ++badForward;
+        CHECK (badForward == 0, "Forward is the step count modulo the length, also before bar 1 (%d wrong)", badForward);
+
+        b.direction = DirPendulum;
+        {
+            std::string got, want;
+            for (int k = 0; k < 32; ++k) got += std::to_string (bassStepIndex (k, 16, b)) + " ";
+            for (int k = 0; k < 16; ++k) want += std::to_string (k) + " ";
+            for (int k = 14; k >= 1; --k) want += std::to_string (k) + " ";
+            want += "0 1 ";
+            CHECK (got == want, "Pendulum 16: %s", got.c_str());
+        }
+        for (int dir = 0; dir < kNumDirections; ++dir)
+            for (int L : { 8, 12, 16 })
+            {
+                b.direction = dir; b.seed = 41;
+                int bad = 0, notSame = 0;
+                for (long long k = -20; k < 700; ++k)
+                {
+                    const int i = bassStepIndex (k, L, b);
+                    if (i < 0 || i >= L) ++bad;
+                    if (bassStepIndex (k, L, b) != i) ++notSame;
+                }
+                CHECK (bad == 0 && notSame == 0, "%s, %d steps: always inside the bar, always the same answer for the same count (%d, %d wrong)", kDirectionNames[dir], L, bad, notSame);
+            }
+        // Random no-repeat: every step exactly once per pass, and the passes differ
+        {
+            b.direction = DirRandomNoRepeat; b.seed = 7;
+            int bad = 0, same = 0;
+            std::vector<int> prev;
+            for (int pass = 0; pass < 30; ++pass)
+            {
+                std::vector<int> seen (16, 0), cur;
+                for (int i = 0; i < 16; ++i) { const int v = bassStepIndex (pass * 16 + i, 16, b); ++seen[(size_t) v]; cur.push_back (v); }
+                for (int c : seen) if (c != 1) ++bad;
+                if (cur == prev) ++same;
+                prev = cur;
+            }
+            CHECK (bad == 0 && same == 0, "Random no-repeat plays every step once per pass, a new order each pass (%d, %d wrong)", bad, same);
+        }
+        // Drunk walk: inside a 256-step stretch each move is one left, one right or stay (round the loop)
+        {
+            b.direction = DirDrunk; b.seed = 9;
+            int bad = 0, moves[3] = { 0, 0, 0 };
+            for (int k = 1; k < 256; ++k)
+            {
+                int d = bassStepIndex (k, 16, b) - bassStepIndex (k - 1, 16, b);
+                if (d > 8) d -= 16;
+                if (d < -8) d += 16;
+                if (d < -1 || d > 1) ++bad; else ++moves[d + 1];
+            }
+            CHECK (bad == 0 && moves[0] > 50 && moves[2] > 50 && moves[1] > 15, "Drunk walk moves by one or stays (left %d, stay %d, right %d, %d too far)", moves[0], moves[1], moves[2], bad);
+        }
+        // Chance mix reaches every step, and the seed changes the random orders
+        {
+            b.direction = DirChanceMix; b.seed = 3;
+            std::vector<int> seen (16, 0);
+            for (int k = 0; k < 3000; ++k) ++seen[(size_t) bassStepIndex (k, 16, b)];
+            int missing = 0;
+            for (int c : seen) if (c == 0) ++missing;
+            CHECK (missing == 0, "Chance mix visits every step (%d missing)", missing);
+        }
+        for (int dir : { (int) DirDrunk, (int) DirRandomNoRepeat, (int) DirChanceMix })
+        {
+            BassSettings a, c; a.direction = c.direction = dir; a.seed = 1; c.seed = 2;
+            int diff = 0;
+            for (int k = 0; k < 200; ++k) if (bassStepIndex (k, 16, a) != bassStepIndex (k, 16, c)) ++diff;
+            CHECK (diff > 20, "%s: a different seed gives a different order (%d of 200 steps differ)", kDirectionNames[dir], diff);
+        }
+    }
+
+    // ---- the plain bass is note for note the milestone 3 bass (every rhythm, every root, every chord type)
+    {
+        long compared = 0, bad = 0;
+        BassSettings plain;
+        BassSettings idle; idle.seed = 321; idle.scale = 9; idle.notes = BassNotesScale;       // everything but Direction and Vary set: still plain
+        for (int pat = 0; pat < kNumRhythms84 + kNumRhythms27; ++pat)
+            for (int root = 0; root < 12; ++root)
+                for (int rows = 1; rows <= 7; ++rows)
+                {
+                    const PatternDef& d = anyPattern (pat);
+                    for (long long k = 0; k < 2 * d.steps + 3; ++k)
+                    {
+                        const auto want = plainNote (d, (int) (k % d.steps), root, rows);
+                        ++compared;
+                        if (! sameNote (bassSlot (d, k, root, rows, plain), want) || ! sameNote (bassSlot (d, k, root, rows, idle), want)) ++bad;
+                    }
+                }
+        CHECK (bad == 0, "plain bass (Forward, Vary 0): %ld slots identical to the milestone 3 bass (%ld differ)", compared, bad);
+    }
+
+    // ---- Vary
+    {
+        const PatternDef& d = kPatterns84[0];            // Rock 1: R.R.F.R.R.R.F.R.
+        const int root = 0, rows = RowMajor;
+        const int L = d.steps, bars = 64;
+        auto altered = [&] (const BassSettings& b, long long k)
+        {
+            return ! sameNote (bassSlot (d, k, root, rows, b), plainNote (d, (int) (k % L), root, rows));
+        };
+        for (int notes : { (int) BassNotesChord, (int) BassNotesScale })
+        {
+            BassSettings lo, mid, hi;
+            lo.vary = 0.25f; mid.vary = 0.5f; hi.vary = 1.0f;
+            for (BassSettings* b : { &lo, &mid, &hi }) { b->notes = notes; b->scale = 17; b->seed = 3; }
+            int nestBad = 0, downbeatBad = 0, dropped = 0, moved = 0, added = 0, rangeBad = 0;
+            int pool[4] = { 0, chordShape (rows).three[1], 7, 12 };
+            int chordBad = 0, scaleBad = 0;
+            for (long long k = 0; k < (long long) L * bars; ++k)
+            {
+                if (altered (lo, k) && ! altered (mid, k)) ++nestBad;
+                if (altered (mid, k) && ! altered (hi, k)) ++nestBad;
+                if (k % L == 0 && (altered (lo, k) || altered (mid, k) || altered (hi, k))) ++downbeatBad;
+                const auto n = bassSlot (d, k, root, rows, hi);
+                const auto p = plainNote (d, (int) (k % L), root, rows);
+                if (n.play && (n.midi < kBassLowest || n.midi > kBassHighest)) ++rangeBad;
+                if (p.play && ! n.play) ++dropped;
+                else if (p.play && n.play && n.midi != p.midi)
+                {
+                    ++moved;
+                    if (notes == BassNotesChord) { bool ok = false; for (int o : pool) if (n.midi == kBassBase + root + o) ok = true; if (! ok) ++chordBad; }
+                    else if (! inScale (17, root, n.midi)) ++scaleBad;
+                }
+                else if (! p.play && n.play)
+                {
+                    ++added;
+                    if (notes == BassNotesChord) { bool ok = false; for (int o : pool) if (n.midi == kBassBase + root + o) ok = true; if (! ok) ++chordBad; }
+                    else if (! inScale (17, root, n.midi)) ++scaleBad;
+                }
+            }
+            const int noteSlots = 7 * bars, restSlots = 8 * bars;      // not counting the first slot of each bar
+            CHECK (nestBad == 0, "Vary (%s): a slot changed at a low setting stays changed at a higher one (%d break this)", kBassNotesNames[notes], nestBad);
+            CHECK (downbeatBad == 0, "Vary (%s): the first slot of a bar is never touched (%d touched)", kBassNotesNames[notes], downbeatBad);
+            CHECK (rangeBad == 0, "Vary (%s): every note is inside MIDI %d to %d (%d outside)", kBassNotesNames[notes], kBassLowest, kBassHighest, rangeBad);
+            CHECK (dropped > noteSlots * 0.2 && dropped < noteSlots * 0.4, "Vary 1 (%s): %d of %d notes dropped (about 30%%)", kBassNotesNames[notes], dropped, noteSlots);
+            CHECK (moved > noteSlots * 0.2 && moved < noteSlots * 0.4, "Vary 1 (%s): %d of %d notes moved (about 30%%)", kBassNotesNames[notes], moved, noteSlots);
+            CHECK (added > restSlots * 0.35 && added < restSlots * 0.55, "Vary 1 (%s): %d of %d rests filled (about 45%%)", kBassNotesNames[notes], added, restSlots);
+            CHECK (chordBad == 0 && scaleBad == 0, "Vary (%s): every moved or added note is %s (%d, %d wrong)", kBassNotesNames[notes],
+                   notes == BassNotesChord ? "a chord note" : "a note of the scale", chordBad, scaleBad);
+            std::printf ("bass vary 1, %s, %d bars of Rock 1: %d dropped, %d moved, %d added\n", kBassNotesNames[notes], bars, dropped, moved, added);
+        }
+        // Vary 0 changes nothing, whatever else is set
+        {
+            BassSettings b; b.vary = 0.0f; b.notes = BassNotesScale; b.scale = 5; b.seed = 77;
+            int bad = 0;
+            for (long long k = 0; k < 200; ++k) if (altered (b, k)) ++bad;
+            CHECK (bad == 0, "Vary 0 changes nothing (%d changed)", bad);
+        }
+        // a passing note is a scale step from the note that comes next (Rock 1, C major chord, C major scale)
+        {
+            BassSettings b; b.vary = 1.0f; b.notes = BassNotesScale; b.scale = 0; b.seed = 5;
+            int checked = 0, bad = 0;
+            for (long long k = 0; k < (long long) L * bars; ++k)
+            {
+                const auto p = plainNote (d, (int) (k % L), root, rows);
+                const auto n = bassSlot (d, k, root, rows, b);
+                if (p.play || ! n.play) continue;
+                int next = -1;                                               // the next note of the written line
+                for (int j = 1; j <= L && next < 0; ++j) if (d.bass[(k + j) % L] != '.') next = 36 + root + oldBassOffset (d.bass[(k + j) % L], rows);
+                ++checked;
+                if (n.midi != stepInScale (0, root, next, 1) && n.midi != stepInScale (0, root, next, -1)) ++bad;
+            }
+            CHECK (checked > 100 && bad == 0, "passing notes sit one scale step above or below the next note (%d checked, %d wrong)", checked, bad);
+        }
+        // the seed repeats and changes the dice
+        {
+            BassSettings a, b, c; a.vary = b.vary = c.vary = 0.7f; a.seed = b.seed = 12; c.seed = 13;
+            int same = 0, diff = 0;
+            for (long long k = 0; k < 400; ++k)
+            {
+                if (sameNote (bassSlot (d, k, root, rows, a), bassSlot (d, k, root, rows, b))) ++same;
+                if (! sameNote (bassSlot (d, k, root, rows, a), bassSlot (d, k, root, rows, c))) ++diff;
+            }
+            CHECK (same == 400 && diff > 20, "the same seed gives the same line (%d of 400), another seed a different one (%d differ)", same, diff);
+        }
+        // every root, every chord type, every scale: always a sane note
+        {
+            int bad = 0;
+            for (int sc = 0; sc < kNumScales; ++sc)
+                for (int root2 = 0; root2 < 12; ++root2)
+                    for (int rows2 : { 1, 2, 4, 7 })
+                        for (int dir = 0; dir < kNumDirections; ++dir)
+                            for (long long k = 0; k < 40; ++k)
+                            {
+                                BassSettings b; b.vary = 1.0f; b.notes = BassNotesScale; b.scale = sc; b.direction = dir; b.seed = 99;
+                                const auto n = bassSlot (kPatterns84[3], k, root2, rows2, b);
+                                if (n.play && (n.midi < kBassLowest || n.midi > kBassHighest)) ++bad;
+                            }
+            CHECK (bad == 0, "all 28 scales, 12 roots, 4 chord types, 5 directions: every note inside the bass range (%d outside)", bad);
+        }
+    }
+
+    // ---- the bass through the Rhythm
+    const double fs = 48000.0;
+    // free-running: what plays on step number i is bassSlot (i), also with an order that is not a whole number of bars (Pendulum: 30 steps)
+    for (int dir : { (int) DirForward, (int) DirPendulum, (int) DirDrunk, (int) DirChanceMix })
+    {
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 120.0, true, false, true);
+        s.bass.direction = dir; s.bass.vary = 0.6f; s.bass.notes = BassNotesScale; s.bass.scale = 17; s.bass.seed = 21;
+        r.setSettings (s);
+        long steps = 0, bad = 0, notes = 0;
+        long lastFired = 0, lastBass = 0;
+        for (long i = 0; i < (long) (24.0 * fs); ++i)
+        {
+            float d, b;
+            r.tick (d, b);
+            if (r.stats().stepsFired != lastFired)
+            {
+                const long idx = lastFired;                       // 0-based number of the step that just fired
+                lastFired = r.stats().stepsFired;
+                const bool played = r.stats().bassNotes != lastBass;
+                lastBass = r.stats().bassNotes;
+                const auto want = bassSlot (kPatterns84[0], idx, 0, RowMajor, s.bass);
+                ++steps;
+                if (played) ++notes;
+                if (played != want.play || (played && r.stats().lastBassMidi != want.midi)) ++bad;
+            }
+        }
+        CHECK (steps >= 190 && bad == 0 && notes > 40, "free-running, %s: %ld steps, every one plays what the step count says (%ld wrong, %ld notes)", kDirectionNames[dir], steps, bad, notes);
+    }
+    // the plain bass keeps the old rule across rhythm changes while running (the pass count is rebuilt for each cycle)
+    {
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 150.0, true, false, true);
+        r.setSettings (s);
+        long lastFired = 0, lastBass = 0, bad = 0, steps = 0;
+        int pat = 0;
+        for (long i = 0; i < (long) (30.0 * fs); ++i)
+        {
+            if (i % (long) (5.0 * fs) == 0) { pat = (pat + 3) % 10; s.pattern = pat; r.setSettings (s); }
+            float d, b;
+            r.tick (d, b);
+            if (r.stats().stepsFired != lastFired)
+            {
+                lastFired = r.stats().stepsFired;
+                const bool played = r.stats().bassNotes != lastBass;
+                lastBass = r.stats().bassNotes;
+                const auto want = plainNote (kPatterns84[pat], r.stats().lastStep, 0, RowMajor);
+                ++steps;
+                if (played != want.play || (played && r.stats().lastBassMidi != want.midi)) ++bad;
+            }
+        }
+        CHECK (steps > 150 && bad == 0, "plain bass while the rhythm changes (Rock 2, Latin, Tango...): %ld steps, %ld differ from the old rule", steps, bad);
+    }
+    // locked to a host: the line depends on the host's own step count, so it is the same after a loop, a jump, or when another
+    // instance joins late
+    {
+        BassSettings bs; bs.direction = DirPendulum; bs.vary = 0.5f; bs.notes = BassNotesScale; bs.scale = 0; bs.seed = 8;
+        auto observe = [&] (Rhythm& r, double& host, double toHost, std::vector<long long>& keys, std::vector<BassNote>& notes)
+        {
+            const double inc = 120.0 / (15.0 * fs);
+            long lastFired = r.stats().stepsFired, lastBass = r.stats().bassNotes;
+            long n = 0;
+            while (host < toHost)
+            {
+                if (n++ % 64 == 0) r.setHost (true, host);
+                float d, b;
+                r.tick (d, b);
+                host += inc;
+                if (r.stats().stepsFired != lastFired)
+                {
+                    lastFired = r.stats().stepsFired;
+                    const bool played = r.stats().bassNotes != lastBass;
+                    lastBass = r.stats().bassNotes;
+                    const int step = r.stats().lastStep;
+                    BassNote nn; nn.play = played; nn.midi = played ? r.stats().lastBassMidi : 0;
+                    keys.push_back (16 * (long long) std::llround ((host - step) / 16.0) + step);
+                    notes.push_back (nn);
+                }
+            }
+        };
+        auto verify = [&] (const char* what, const std::vector<long long>& keys, const std::vector<BassNote>& notes)
+        {
+            long bad = 0;
+            for (size_t i = 0; i < keys.size(); ++i)
+                if (! sameNote (bassSlot (kPatterns84[0], keys[i], 0, RowMajor, bs), notes[i])) ++bad;
+            CHECK (keys.size() > 60 && bad == 0, "%s: %d steps, each plays what the host's step count says (%ld wrong)", what, (int) keys.size(), bad);
+        };
+        {   // starts with the host at 0, runs past 300 steps, then the host loops back to step 100
+            Rhythm r = makeRhythm();
+            RhythmSettings s = rs (0, 120.0, true, false, true); s.bass = bs;
+            double host = 0.0;
+            r.setHost (true, host);
+            r.setSettings (s);
+            std::vector<long long> keys; std::vector<BassNote> notes;
+            observe (r, host, 300.0, keys, notes);
+            verify ("host from 0", keys, notes);
+            const size_t firstPart = keys.size();
+            host = 100.0;                                          // a loop
+            observe (r, host, 330.0, keys, notes);
+            verify ("after a loop back to step 100", keys, notes);
+            // the same host step plays the same note on both visits
+            long compared = 0, differ = 0;
+            for (size_t i = 0; i < firstPart; ++i)
+                for (size_t j = firstPart; j < keys.size(); ++j)
+                    if (keys[i] == keys[j]) { ++compared; if (! sameNote (notes[i], notes[j])) ++differ; }
+            CHECK (compared > 40 && differ == 0, "host step N plays the same note on both visits (%ld compared, %ld differ)", compared, differ);
+            host = 5000.0;                                         // a jump far away
+            observe (r, host, 5100.0, keys, notes);
+            verify ("after a jump to step 5000", keys, notes);
+        }
+        {   // a second instance that starts late, with the host already at step 1000.5, plays the same line from there
+            Rhythm r = makeRhythm();
+            RhythmSettings s = rs (0, 120.0, true, false, true); s.bass = bs;
+            double host = 1000.5;
+            r.setHost (true, host);
+            r.setSettings (s);
+            std::vector<long long> keys; std::vector<BassNote> notes;
+            observe (r, host, 1200.0, keys, notes);
+            verify ("an instance started late at host step 1000", keys, notes);
+            CHECK (! keys.empty() && keys.front() >= 1001 && keys.front() <= 1002, "and its first step is on the host's grid (step %lld)", keys.empty() ? -1LL : keys.front());
+        }
+    }
+    // the drums are never touched: same hits, bit for bit, whatever the bass is doing
+    {
+        auto drumsOf = [&] (const BassSettings& bs, std::vector<float>& out, long& hits, long& stepsFired, long& bassNotes)
+        {
+            Rhythm r = makeRhythm();
+            RhythmSettings s = rs (8, 140.0, true, false, true); s.bass = bs;      // Swing, with its shuffle
+            r.setSettings (s);
+            for (long i = 0; i < (long) (12.0 * fs); ++i) { float d, b; r.tick (d, b); out.push_back (d); }
+            hits = r.stats().drumHits; stepsFired = r.stats().stepsFired; bassNotes = r.stats().bassNotes;
+        };
+        BassSettings wild; wild.direction = DirChanceMix; wild.vary = 1.0f; wild.notes = BassNotesScale; wild.scale = 3; wild.seed = 500;
+        std::vector<float> a, b;
+        long ha, hb, sa, sb, na, nb;
+        drumsOf (BassSettings(), a, ha, sa, na);
+        drumsOf (wild, b, hb, sb, nb);
+        double worst = 0.0;
+        for (size_t i = 0; i < a.size() && i < b.size(); ++i) worst = std::max (worst, (double) std::fabs (a[i] - b[i]));
+        CHECK (ha == hb && sa == sb && worst == 0.0, "Direction and Vary leave the drums alone: %ld and %ld hits, largest difference %.1g", ha, hb, worst);
+        CHECK (na != nb, "while the bass line itself changes (%ld notes against %ld)", na, nb);
+    }
+    // 27 mode: two rhythms together, the bass follows the first with the new settings
+    {
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 120.0, true, false, true); s.mode27 = true; s.pattern2 = 1;
+        s.bass.direction = DirPendulum; s.bass.vary = 0.5f; s.bass.notes = BassNotesScale; s.bass.seed = 4;
+        r.setSettings (s);
+        for (long i = 0; i < (long) (12.0 * fs); ++i) { float d, b; r.tick (d, b); }
+        CHECK (r.stats().bassNotes > 10 && r.stats().lastBassMidi >= kBassLowest && r.stats().lastBassMidi <= kBassHighest, "27 mode, two rhythms, Pendulum and Vary: the bass plays (%ld notes)", r.stats().bassNotes);
+    }
+    // fuzz: settings change at every block while it runs; everything stays finite and bounded
+    {
+        std::mt19937 g (5);
+        Rig r;
+        Params p; p.chordVolume = 0.5f;
+        r.set (p);
+        r.e.setChord (0, RowMajor); r.e.setChordState (true, true);
+        double mx = 0.0; bool finite = true;
+        for (int block = 0; block < 4000; ++block)
+        {
+            RhythmSettings s = rs ((int) (g() % 10), 90.0 + (double) (g() % 90), true, false, true);
+            s.bass.direction = (int) (g() % 5); s.bass.vary = (float) (g() % 101) / 100.0f; s.bass.seed = (int) (g() % 1000);
+            s.bass.scale = (int) (g() % 28); s.bass.notes = (int) (g() % 2);
+            r.e.setRhythm (s);
+            if (g() % 50 == 0) r.e.setChord ((int) (g() % 12), (int) (1 + g() % 7));
+            const auto y = r.run (256.0 / 48000.0, 256);
+            for (float v : y) { if (! std::isfinite (v)) finite = false; mx = std::max (mx, (double) std::fabs (v)); }
+        }
+        CHECK (finite && mx <= 0.97, "fuzz: bass settings, rhythms and chords change every block for 21 s: finite, peak %.3f", mx);
+    }
+}
+
 int main()
 {
     testFrozenIds();
@@ -1512,6 +1962,7 @@ int main()
     testPlateLevels();
     testRhythm();
     testMode27();
+    testBassSeq();
     testCpu();
     std::printf ("engine tests: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

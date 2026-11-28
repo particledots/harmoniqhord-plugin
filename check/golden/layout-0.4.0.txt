@@ -1,0 +1,41 @@
+0 volume v1 | Volume | range 0.0000..1.0000 step 0.0000 | default 0.700000
+1 tune v1 | Tuning | range -100.0000..100.0000 step 0.0000 | default 0.000000
+2 mode v1 | Mode | range 0.0000..1.0000 step 1.0000 | default 0.000000 | choices 84 chord;27 chord
+3 voice1Level v1 | Voice 1 (wavy) | range 0.0000..1.0000 step 0.0000 | default 0.500000
+4 voice2Level v1 | Voice 2 | range 0.0000..1.0000 step 0.0000 | default 0.500000
+5 sustain v1 | Sustain | range 0.0000..1.0000 step 0.0000 | default 0.500000
+6 chordVolume v1 | Chord (organ) | range 0.0000..1.0000 step 0.0000 | default 0.500000
+7 chordRoot v1 | Chord root | range 0.0000..11.0000 step 1.0000 | default 0.000000 | choices C;Db;D;Eb;E;F;F#;G;Ab;A;Bb;B
+8 chordMajor v1 | Chord major | range 0.0000..1.0000 step 1.0000 | default 1.000000 | switch
+9 chordMinor v1 | Chord minor | range 0.0000..1.0000 step 1.0000 | default 0.000000 | switch
+10 chordSeventh v1 | Chord 7th | range 0.0000..1.0000 step 1.0000 | default 0.000000 | switch
+11 chordHold v1 | Chord hold | range 0.0000..1.0000 step 1.0000 | default 1.000000 | switch
+12 instantOff v1 | Instant off | range 0.0000..1.0000 step 1.0000 | default 0.000000 | switch
+13 heldNote v1 | Held note | range 0.0000..1.0000 step 1.0000 | default 0.000000 | choices Rings its own length;Holds while touched
+14 velocity v1 | Velocity | range 0.0000..1.0000 step 0.0000 | default 0.500000
+15 plateOctave v1 | Plate octave | range -2.0000..2.0000 step 1.0000 | default 0.000000
+16 decayTilt v1 | Decay tilt | range -1.0000..1.0000 step 0.0000 | default 0.000000
+17 plateSmear v1 | Plate smear | range 0.0000..1.0000 step 0.0000 | default 0.300000
+18 vibratoRate v1 | Vibrato rate | range 1.0000..10.0000 step 0.0000 | default 5.500000
+19 vibratoDepth v1 | Vibrato depth | range 0.0000..1.0000 step 0.0000 | default 0.500000
+20 brightness v1 | Brightness | range 0.0000..1.0000 step 0.0000 | default 0.700000
+21 chordNotes v1 | Chord notes | range 0.0000..1.0000 step 1.0000 | default 0.000000 | choices 3 notes;All chord notes
+22 quality v1 | Quality | range 0.0000..1.0000 step 1.0000 | default 0.000000 | choices Normal 2x;High 4x
+23 rhythmVolume v1 | Rhythm vol | range 0.0000..1.0000 step 0.0000 | default 0.500000
+24 tempo v1 | Tempo | range 40.0000..240.0000 step 0.0000 | default 120.000000
+25 tempoSync v1 | Follow host tempo | range 0.0000..1.0000 step 1.0000 | default 1.000000 | switch
+26 rhythm84 v1 | Rhythm | range 0.0000..9.0000 step 1.0000 | default 0.000000 | choices Rock 1;Rock 2;Disco;Latin;Country;March;Tango;Blues;Swing;Waltz
+27 rhythmRun v1 | Start / stop | range 0.0000..1.0000 step 1.0000 | default 0.000000 | switch
+28 syncStart v1 | Sync start | range 0.0000..1.0000 step 1.0000 | default 0.000000 | switch
+29 autoBass v1 | Auto bass | range 0.0000..1.0000 step 1.0000 | default 0.000000 | switch
+30 bassVolume v1 | Bass vol | range 0.0000..1.0000 step 0.0000 | default 0.500000
+31 rhythm27 v1 | Rhythm (27 chord) | range 0.0000..5.0000 step 1.0000 | default 0.000000 | choices Rock;Waltz;Slow Rock;Latin;Fox Trot;Swing
+32 rhythm27b v1 | Second rhythm (27 chord) | range 0.0000..6.0000 step 1.0000 | default 0.000000 | choices None;Rock;Waltz;Slow Rock;Latin;Fox Trot;Swing
+33 keyboardVolume v1 | Keyboard vol | range 0.0000..1.0000 step 0.0000 | default 0.000000
+34 keyboardOctave v1 | Keyboard octave | range -1.0000..1.0000 step 1.0000 | default 0.000000
+35 transpose v1 | Transpose | range -11.0000..11.0000 step 1.0000 | default 0.000000
+36 bassVary v2 | Bass vary | range 0.0000..1.0000 step 0.0000 | default 0.000000
+37 bassDirection v2 | Bass direction | range 0.0000..4.0000 step 1.0000 | default 0.000000 | choices Forward;Pendulum;Drunk walk;Random no-repeat;Chance mix
+38 bassScale v2 | Bass scale | range 0.0000..27.0000 step 1.0000 | default 0.000000 | choices Major (Ionian);Dorian;Phrygian;Lydian;Mixolydian;Aeolian (Natural Minor);Locrian;Harmonic Minor;Melodic Minor;Harmonic Major;Hungarian Minor;Phrygian Dominant;Double Harmonic (Byzantine);Neapolitan Minor;Neapolitan Major;Enigmatic;Major Pentatonic;Minor Pentatonic;Blues;Hirajoshi;In Sen;Kumoi;Iwato;Whole Tone;Octatonic (Whole-Half);Octatonic (Half-Whole);Prometheus;Chromatic
+39 bassNotes v2 | Bass notes | range 0.0000..1.0000 step 1.0000 | default 0.000000 | choices Chord only;Chord + scale
+40 bassSeed v2 | Bass seed | range 0.0000..999.0000 step 1.0000 | default 0.000000

@@ -52,9 +52,16 @@ namespace hqh
         inline constexpr const char* keyboardVolume = "keyboardVolume";
         inline constexpr const char* keyboardOctave = "keyboardOctave";
         inline constexpr const char* transpose      = "transpose";
+        // milestone 4 (appended after the 36 of the first build, ParameterID version 2): the bass sequencer's first slice
+        inline constexpr const char* bassVary       = "bassVary";
+        inline constexpr const char* bassDirection  = "bassDirection";
+        inline constexpr const char* bassScale      = "bassScale";
+        inline constexpr const char* bassNotes      = "bassNotes";
+        inline constexpr const char* bassSeed       = "bassSeed";
     }
 
-    inline constexpr int kNumParams = 36;
+    inline constexpr int kNumParamsV1 = 36;        // the first build's list (check/golden/params-1.txt)
+    inline constexpr int kNumParams = 41;          // with milestone 4's five (check/golden/params-2.txt)
 
     inline constexpr const char* kParamIds[kNumParams] = {
         id::volume, id::tune, id::mode, id::voice1Level, id::voice2Level, id::sustain, id::chordVolume,
@@ -63,6 +70,7 @@ namespace hqh
         id::vibratoDepth, id::brightness, id::chordNotes, id::quality,
         id::rhythmVolume, id::tempo, id::tempoSync, id::rhythm84, id::rhythmRun, id::syncStart, id::autoBass,
         id::bassVolume, id::rhythm27, id::rhythm27b,
-        id::keyboardVolume, id::keyboardOctave, id::transpose
+        id::keyboardVolume, id::keyboardOctave, id::transpose,
+        id::bassVary, id::bassDirection, id::bassScale, id::bassNotes, id::bassSeed
     };
 }

@@ -528,7 +528,7 @@ static void testPanel()
         proc.setZoom (z);
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
         const float s = HarmoniqhordAudioProcessor::kZooms[z];
-        CHECK (ed != nullptr && ed->getWidth() == juce::roundToInt (panelW * s) && ed->getHeight() == juce::roundToInt (panelH * s),
+        CHECK (ed != nullptr && ed->getWidth() == juce::roundToInt (panelW * s) && ed->getHeight() == juce::roundToInt (HqhStyle::panelHeightFor (proc.isSeqShown()) * s),
                "zoom %.0f%%: window %d x %d", s * 100.0f, ed->getWidth(), ed->getHeight());
         const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         CHECK (img.isValid() && img.getWidth() == ed->getWidth(), "zoom %.0f%%: the panel draws", s * 100.0f);
@@ -628,7 +628,7 @@ static void testPanel()
         int out = 0, touch = 0;
         for (size_t i = 0; i < rec.size(); ++i)
         {
-            if (rec[i].x0 < 3.0f || rec[i].x1 > panelW - 3.0f || rec[i].top < 2.0f || rec[i].bottom > panelH - 1.0f)
+            if (rec[i].x0 < 3.0f || rec[i].x1 > panelW - 3.0f || rec[i].top < 2.0f || rec[i].bottom > (float) HqhStyle::panelHeightFor (proc.isSeqShown()) - 1.0f)
             { ++out; std::printf ("  outside the panel: \"%s\" %.0f..%.0f\n", rec[i].text.toRawUTF8(), rec[i].x0, rec[i].x1); }
             for (size_t j = i + 1; j < rec.size(); ++j)
             {
@@ -973,7 +973,7 @@ static void auditPanelTexts (HarmoniqhordAudioProcessor& proc, const char* what)
     int out = 0, touch = 0;
     for (size_t i = 0; i < rec.size(); ++i)
     {
-        if (rec[i].x0 < 3.0f || rec[i].x1 > panelW - 3.0f || rec[i].top < 2.0f || rec[i].bottom > panelH - 1.0f)
+        if (rec[i].x0 < 3.0f || rec[i].x1 > panelW - 3.0f || rec[i].top < 2.0f || rec[i].bottom > (float) HqhStyle::panelHeightFor (proc.isSeqShown()) - 1.0f)
         { ++out; std::printf ("  outside the panel: \"%s\"\n", rec[i].text.toRawUTF8()); }
         for (size_t j = i + 1; j < rec.size(); ++j)
         {
@@ -1209,6 +1209,126 @@ static void testMode27Plugin()
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------ the Bass sequencer section (milestone 4)
+
+static void testBassSeqPlugin()
+{
+    using namespace HqhParams;
+    std::printf ("--- bass sequencer section\n");
+
+    // ---- shown / hidden: sizes, places, the switch, saved state
+    {
+        HarmoniqhordAudioProcessor proc;
+        juce::AudioProcessor::BusesLayout layout;
+        layout.outputBuses.add (juce::AudioChannelSet::stereo());
+        proc.setBusesLayout (layout);
+        proc.prepareToPlay (48000.0, 512);
+        proc.setZoom (1);
+        CHECK (proc.isSeqShown(), "a new instance shows the Bass sequencer section");
+        std::unique_ptr<juce::AudioProcessorEditor> edBase (proc.createEditor());
+        auto* ed = dynamic_cast<HarmoniqhordAudioProcessorEditor*> (edBase.get());
+        CHECK (ed != nullptr, "bass seq: the panel opens");
+        if (ed == nullptr) return;
+        auto& panel = ed->getPanel();
+        CHECK (ed->getWidth() == HqhStyle::panelW && ed->getHeight() == HqhStyle::panelH + HqhStyle::seqExtra,
+               "shown: window %d x %d", ed->getWidth(), ed->getHeight());
+        auto* r84 = findById (panel, "rhythm84");
+        auto* run = findById (panel, "rhythmRun");
+        auto* vary = findById (panel, "bassVary");
+        auto* seed = findById (panel, "bassSeed");
+        auto* dirBox = findById (panel, "bassDirection");
+        const int tempoShownY = findById (panel, "tempo") != nullptr ? findById (panel, "tempo")->getBounds().getCentreY() : 0;
+        CHECK (r84 && run && vary && seed && dirBox, "bass seq: Vary, Seed, Direction and the rhythm buttons exist");
+        if (! (r84 && run && vary && seed && dirBox)) return;
+        CHECK (vary->isVisible() && seed->isVisible() && dirBox->isVisible() && findById (panel, "bassScale")->isVisible() && findById (panel, "bassNotes")->isVisible(),
+               "shown: the section's controls show");
+        CHECK (r84->getBounds() == juce::Rectangle<int> (30, 514 + HqhStyle::seqExtra, 300, 48), "shown: Rhythm sits %d units lower", HqhStyle::seqExtra);
+
+        // the switch hides it: the panel is the 0.3.0 panel again
+        auto& toggle = panel.getSeqToggle();
+        toggle.click();
+        CHECK (! proc.isSeqShown() && ! toggle.isOn(), "the switch hides the section");
+        CHECK (ed->getWidth() == HqhStyle::panelW && ed->getHeight() == HqhStyle::panelH, "hidden: window %d x %d is the 0.3.0 size", ed->getWidth(), ed->getHeight());
+        CHECK (! vary->isVisible() && ! seed->isVisible() && ! dirBox->isVisible(), "hidden: the section's controls are gone");
+        CHECK (r84->getBounds() == juce::Rectangle<int> (30, 514, 300, 48), "hidden: Rhythm is where 0.3.0 had it");
+        CHECK (run->getBounds().getY() == 570, "hidden: START / STOP is where 0.3.0 had it");
+        auto* tempoKnob = findById (panel, "tempo");
+        CHECK (tempoKnob != nullptr && std::abs (tempoKnob->getBounds().getCentreY() - (tempoShownY - HqhStyle::seqExtra)) <= 1, "hidden: the tempo knob is %d units higher (%d, shown %d)", HqhStyle::seqExtra, tempoKnob ? tempoKnob->getBounds().getCentreY() : -1, tempoShownY);
+
+        // the saved state remembers it
+        juce::MemoryBlock state;
+        proc.getStateInformation (state);
+        HarmoniqhordAudioProcessor other;
+        CHECK (other.isSeqShown(), "a fresh instance shows the section");
+        other.setStateInformation (state.getData(), (int) state.getSize());
+        CHECK (! other.isSeqShown(), "the hidden state is saved and restored");
+        toggle.click();
+        CHECK (proc.isSeqShown() && ed->getHeight() == HqhStyle::panelH + HqhStyle::seqExtra, "the switch shows it again");
+        proc.getStateInformation (state);
+        other.setStateInformation (state.getData(), (int) state.getSize());
+        CHECK (other.isSeqShown(), "the shown state is saved and restored");
+    }
+
+    // ---- text audit with the section hidden (the shown state is audited by testPanel)
+    {
+        HarmoniqhordAudioProcessor proc;
+        proc.setSeqShown (false);
+        auditPanelTexts (proc, "bass seq hidden panel");
+    }
+
+    // ---- the five new controls through the processor: set, saved, restored, and heavy automation stays stable
+    {
+        Runner r (48000.0);
+        for (const char* id : { bassVary, bassDirection, bassScale, bassNotes, bassSeed })
+            CHECK (param (r.proc, id) != nullptr, "%s exists", id);
+        setReal (param (r.proc, bassVary), 0.6f);
+        setReal (param (r.proc, bassDirection), 2.0f);
+        setReal (param (r.proc, bassScale), 5.0f);
+        setReal (param (r.proc, bassNotes), 1.0f);
+        setReal (param (r.proc, bassSeed), 123.0f);
+        juce::MemoryBlock state;
+        r.proc.getStateInformation (state);
+        Runner r2 (48000.0);
+        r2.proc.setStateInformation (state.getData(), (int) state.getSize());
+        compareAll (r.proc, r2.proc, "bass controls saved and restored", true);
+
+        // rhythm running with auto bass, the five new controls moved at random every block
+        setReal (param (r.proc, autoBass), 1.0f);
+        setReal (param (r.proc, rhythmRun), 1.0f);
+        juce::Random rnd (7);
+        float peak = 0.0f;
+        bool bad = false;
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer chord;
+        chord.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+        for (int blk = 0; blk < 800; ++blk)
+        {
+            if (blk % 2 == 0)
+            {
+                setReal (param (r.proc, bassVary), rnd.nextFloat());
+                setReal (param (r.proc, bassDirection), (float) rnd.nextInt (5));
+                setReal (param (r.proc, bassScale), (float) rnd.nextInt (28));
+                setReal (param (r.proc, bassNotes), (float) rnd.nextInt (2));
+                setReal (param (r.proc, bassSeed), (float) rnd.nextInt (1000));
+            }
+            buf.clear();
+            juce::MidiBuffer mm;
+            if (blk == 0) mm = chord;
+            r.proc.processBlock (buf, mm);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 512; ++i)
+                {
+                    const float v = buf.getSample (c, i);
+                    if (! std::isfinite (v)) bad = true;
+                    peak = std::max (peak, std::fabs (v));
+                }
+        }
+        CHECK (! bad && peak < 1.5f, "bass seq automation: stable (peak %.2f)", peak);
+        std::printf ("bass seq automation: 800 blocks, max output %.2f\n", peak);
+    }
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -1218,6 +1338,7 @@ int main (int argc, char** argv)
     for (int i = 1; i < argc; ++i)
     {
         if (juce::String (argv[i]) == "--write-golden") writeGolden = true;
+        if (juce::String (argv[i]) == "--print-layout") { HarmoniqhordAudioProcessor p; for (const auto& l : dumpLayout (p)) std::printf ("%s\n", l.toRawUTF8()); return 0; }
         if (juce::String (argv[i]) == "--snapshot" && i + 1 < argc) { writeSnapshots (juce::File (argv[i + 1])); return 0; }
     }
 
@@ -1236,6 +1357,7 @@ int main (int argc, char** argv)
     testDrawingCost();
     testAutomation();
     testRhythmPlugin();
+    testBassSeqPlugin();
     testCpu();
 
     std::printf ("plugin checks: %d checks, %d failed\n", checks, failures);

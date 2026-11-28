@@ -336,6 +336,18 @@ void HqhButton::mouseUp (const juce::MouseEvent&)
     if (onRelease) onRelease();
 }
 
+// ------------------------------------------------------------------------------------------------ header switch
+
+void HqhToggle::paint (juce::Graphics& g)
+{
+    const ScopedOrigin origin (this);
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (gold());
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 0.7f);
+    drawLamp (g, r.getX() + 15.0f, r.getCentreY(), on, on ? 3.2f : 3.0f);
+    textIn (g, label, font (11.0f, false, 1.2f), r.getX() + 27.0f, r.getCentreY() + 4.0f, on ? text() : soft(), juce::Justification::centredLeft);
+}
+
 // ------------------------------------------------------------------------------------------------ 27 mode rhythm buttons
 
 HqhRhythmPicker27::HqhRhythmPicker27 (juce::RangedAudioParameter& first, juce::RangedAudioParameter& second, juce::StringArray l, int cols)

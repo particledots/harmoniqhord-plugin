@@ -20,7 +20,6 @@ namespace hqh
         constexpr double kCyDecay = 0.28, kCyHpHz = 4500.0;
         constexpr float kGainBD = 1.0f, kGainSD = 0.8f, kGainHH = 0.28f, kGainCL = 0.55f, kGainCY = 0.30f;
 
-        constexpr int kBassBase = 36;              // the bass is the chord's root in MIDI 36 .. 47 (+ up to an octave)
         constexpr double kBassAttack = 0.003, kBassDecay = 0.30, kBassRelease = 0.020, kBassLpHz = 480.0;
         constexpr double kGateFraction = 0.9;      // notes and stabs stop a tenth of a step before the next
 
@@ -46,18 +45,7 @@ namespace hqh
 
     // ------------------------------------------------------------------------------------------------ pattern helpers
 
-    int Rhythm::bassOffset (char letter, int rows)
-    {
-        const int r = normaliseRows (rows);
-        switch (letter)
-        {
-            case 'T': return chordShape (r).three[1];                 // the chord's own third (minor, major, diminished ...)
-            case 'F': return r == 3 ? 6 : (r == 7 ? 8 : 7);           // its fifth (diminished and augmented differ)
-            case 'S': return 9;
-            case 'O': return 12;
-            default:  return 0;                                       // 'R'
-        }
-    }
+    int Rhythm::bassOffset (char letter, int rows) { return bassOffsetOf (letter, rows); }
 
     double Rhythm::stepTime (const PatternDef& d, int step)
     {
@@ -80,6 +68,12 @@ namespace hqh
     namespace
     {
         int gcd (int a, int b) { while (b != 0) { const int t = a % b; a = b; b = t; } return a; }
+    }
+
+    void Rhythm::rebasePass()
+    {
+        const double n = (double) steps();
+        passBase_ = (hostLock_ && running_ && n > 0.0) ? (long long) std::floor (hostSteps_ / n) * (long long) n : 0;
     }
 
     void Rhythm::applyLayers (bool mode27, int a, int b)
@@ -137,6 +131,7 @@ namespace hqh
         silence();
         runRequested_ = running_ = armed_ = lockedRun_ = false;
         pos_ = 0.0;
+        passBase_ = 0;
         nextStep_[0] = nextStep_[1] = 0;
         hostLock_ = false;
         hostSteps_ = 0.0;
@@ -178,6 +173,7 @@ namespace hqh
             {
                 pos_ = target;
                 resyncNext();
+                rebasePass();
             }
             else
                 pos_ += d;
@@ -196,6 +192,11 @@ namespace hqh
         }
         autoBass_ = s.autoBass;
         syncStart_ = s.syncStart;
+        bassSet_.direction = std::min (kNumDirections - 1, std::max (0, s.bass.direction));
+        bassSet_.vary = std::min (1.0f, std::max (0.0f, s.bass.vary));
+        bassSet_.seed = std::min (kBassSeedMax, std::max (0, s.bass.seed));
+        bassSet_.scale = std::min (kNumScales - 1, std::max (0, s.bass.scale));
+        bassSet_.notes = s.bass.notes == BassNotesScale ? BassNotesScale : BassNotesChord;
 
         if (s.mode27 != curMode27_ || s.pattern != curA_ || s.pattern2 != curB_)
         {
@@ -209,6 +210,7 @@ namespace hqh
                 {
                     pos_ = std::fmod (pos_, (double) steps());
                     resyncNext();
+                    rebasePass();
                     stabLeft_ = 0;
                 }
             }
@@ -258,10 +260,12 @@ namespace hqh
             if (pos_ < 0.0) pos_ += n;
             resyncNext();                                // the first hit is the next one on the host's grid
             lockedRun_ = true;
+            rebasePass();
         }
         else
         {
             pos_ = 0.0;
+            passBase_ = 0;
             nextStep_[0] = nextStep_[1] = 0;
             lockedRun_ = false;
         }
@@ -282,10 +286,9 @@ namespace hqh
         }
     }
 
-    void Rhythm::triggerBass (char letter)
+    void Rhythm::triggerBassMidi (int midi)
     {
         const PatternDef& d = layer (0);                         // the bass follows the first rhythm
-        const int midi = kBassBase + root_ + bassOffset (letter, rows_);
         const float hz = (float) midiToHz ((double) midi);
         BassVoice& old = bass_[bassLast_];
         if (old.state != 0) old.state = 3;
@@ -314,7 +317,11 @@ namespace hqh
         if (l == 0)
         {
             if (d.chord[s] != '.') stabLeft_ = (long) (d.stabSteps * stepSamples_ * kGateFraction) + 1;
-            if (autoBass_ && chordActive_ && d.bass[s] != '.') triggerBass (d.bass[s]);
+            if (autoBass_ && chordActive_)
+            {
+                const BassNote n = bassSlot (d, passBase_ + absStep, root_, rows_, bassSet_);
+                if (n.play) triggerBassMidi (n.midi);
+            }
         }
     }
 
@@ -333,6 +340,7 @@ namespace hqh
                 for (int l = 0; l < nLayers_; ++l)
                     while (nextStep_[l] < n) fire (l, nextStep_[l]++);      // anything still due before the bar line
                 pos_ -= (double) n;
+                passBase_ += (long long) n;
                 if (pos_ >= (double) n) pos_ = std::fmod (pos_, (double) n);
                 nextStep_[0] = nextStep_[1] = 0;
             }

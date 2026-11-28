@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0: milestone 4, first slice: the Bass sequencer section (built, not yet tested in Logic)
+
+- **New BASS SEQ switch** in the header shows or hides a new section above Rhythm. Shown (the default for a new instance),
+  the panel is 271 units taller and Rhythm and Keyboard sit lower. Hidden, the panel and every control sit exactly where
+  they sat in 0.3.0. The choice is saved with the project (not a control).
+- **Five new controls** (the 36 old ids are unchanged; these are added at the end as version 2): Bass vary (`bassVary`),
+  Bass direction (`bassDirection`: Forward, Pendulum, Drunk walk, Random no-repeat, Chance mix), Bass scale (`bassScale`:
+  28 scales), Bass notes (`bassNotes`: Chord only, Chord + scale = passing notes), Bass seed (`bassSeed`, 0 to 999).
+- **Defaults reproduce the 0.3.0 bass exactly** (Forward, Vary 0, Chord only). The new controls act on the auto bass
+  (Auto bass on, rhythm running). The bass line is a pure function of the step count, so it is the same on every play and
+  locked to the host when Host tempo is on. Drums are untouched.
+- **Everything else in the mock-up is drawn dimmed** (pattern buttons, chain, sequenced bass, root, step lanes, branch
+  buttons, Prob, Gate, Swing, Accent, Loop, Roll): artwork only, no control under it, labelled "dimmed parts later".
+- Engine self-test: 1402 checks. Plugin-layer check: 276 checks. New golden `check/golden/layout-0.4.0.txt` (41 controls)
+  and `params-2.txt`.
+
 ## 0.3.0: milestone 3, the 27 chord mode (tested in Logic on both Macs, 2026-11-27: works)
 
 - **"27 chord" is live** (the header switch; the "M3" tag is gone). Changing mode fades everything out in 5 ms first.

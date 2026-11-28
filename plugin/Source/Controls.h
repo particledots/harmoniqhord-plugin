@@ -86,6 +86,24 @@ private:
     int flashFrames = 0;
 };
 
+// The header switch of the Bass sequencer section: a gold pill with a lamp and a label. It keeps its own on / off (a panel
+// setting, not a control) and calls onChange when clicked.
+class HqhToggle : public juce::Component
+{
+public:
+    HqhToggle (juce::String label, bool initial) : label (std::move (label)), on (initial) {}
+    std::function<void (bool)> onChange;
+    bool isOn() const { return on; }
+    void setOn (bool b) { if (on != b) { on = b; repaint(); } }
+    void click() { if (isEnabled()) { on = ! on; repaint(); if (onChange) onChange (on); } }      // what a mouse click does (also used by the check)
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { click(); }
+    const juce::String& getLabel() const { return label; }
+private:
+    juce::String label;
+    bool on;
+};
+
 namespace HqhDraw
 {
     // A round button (Instant off) with its label, inside the area r.
