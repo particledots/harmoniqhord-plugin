@@ -186,3 +186,34 @@ private:
     HarmoniqhordAudioProcessor& proc;
     int current = -1;
 };
+
+// One step lane of the Bass sequencer (milestone 4, second slice): 16 cells in a row, each a little bar. Press on a cell and move
+// up or down to set its height (0 to 100); drag sideways to paint across the cells; double-click a cell to put it back to its
+// starting value. PITCH also shows the note each bar gives (the chord, the Notes menu, the scale and the Root decide it). A cell whose
+// step cannot play (Prob 0) is drawn faint; steps beyond the rhythm's bar length are drawn fainter; the step the bass is on is outlined.
+// The lane edits the pattern chosen by the Bass pattern control.
+class HqhLane : public juce::Component
+{
+public:
+    HqhLane (HarmoniqhordAudioProcessor&, int lane);
+    static constexpr float stepPitch = 26.6f, cellW = 24.0f, cellH = 16.0f;
+    static constexpr int bandW = 423;                        // 15 x 26.6 + 24 rounded up
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { lastCell = -1; }
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    juce::Rectangle<float> cellBounds (int step) const;
+    int cellAt (float x) const;                              // the nearest cell (the gaps belong to a neighbour)
+    int valueAt (float y) const;                             // 0 (bottom) to 100 (top)
+    void setCell (int step, int value);                      // what the mouse does (also used by the check)
+    void resetCell (int step);
+    int laneIndex() const { return lane; }
+    // A number that changes when what the lane shows changes, so the panel redraws it only then.
+    int signature() const;
+private:
+    HarmoniqhordAudioProcessor& proc;
+    int lane;
+    int lastCell = -1;
+};
+

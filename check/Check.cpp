@@ -1327,6 +1327,159 @@ static void testBassSeqPlugin()
         CHECK (! bad && peak < 1.5f, "bass seq automation: stable (peak %.2f)", peak);
         std::printf ("bass seq automation: 800 blocks, max output %.2f\n", peak);
     }
+
+    // ---- the second slice: Sequenced bass, Root, pattern buttons, the four lanes, Prob / Gate / Accent
+    {
+        std::printf ("--- sequenced bass: lanes on the panel\n");
+        HarmoniqhordAudioProcessor proc;
+        juce::AudioProcessor::BusesLayout layout;
+        layout.outputBuses.add (juce::AudioChannelSet::stereo());
+        proc.setBusesLayout (layout);
+        proc.prepareToPlay (48000.0, 512);
+        proc.setZoom (1);
+        std::unique_ptr<juce::AudioProcessorEditor> edBase (proc.createEditor());
+        auto* ed = dynamic_cast<HarmoniqhordAudioProcessorEditor*> (edBase.get());
+        CHECK (ed != nullptr, "lanes: the panel opens");
+        if (ed == nullptr) return;
+        auto& panel = ed->getPanel();
+        for (const char* id : { bassSeqOn, bassRoot, bassPattern, bassProb, bassGate, bassAccent })
+            CHECK (param (proc, id) != nullptr && findById (panel, id) != nullptr, "%s: control and panel part exist", id);
+        for (int i = 0; i < 4; ++i)
+            CHECK (panel.getLane (i).isVisible() && panel.getLane (i).getWidth() > 400, "lane %d is on the panel and shown", i);
+        CHECK (findById (panel, "bassPattern")->isVisible() && findById (panel, "bassSeqOn")->isVisible() && panel.getRootBox().isVisible(),
+               "pattern buttons, Sequenced bass and Root are shown");
+        CHECK (param (proc, bassSeqOn)->getValue() == 0.0f && proc.getSeqPattern() == 0, "new instance: Sequenced bass off, pattern 1");
+
+        // editing: set a cell, double-click puts it back, the lanes are per pattern
+        auto& pitch = panel.getLane (0);
+        const int before = proc.getSeqValue (0, hqh::LanePitch, 3);
+        pitch.setCell (3, 77);
+        CHECK (proc.getSeqValue (0, hqh::LanePitch, 3) == 77 && proc.getSeqValue (1, hqh::LanePitch, 3) == hqh::SeqPattern (1).v[hqh::LanePitch][3],
+               "a cell edit changes pattern 1 only (was %d)", before);
+        pitch.setCell (3, 500);
+        CHECK (proc.getSeqValue (0, hqh::LanePitch, 3) == 100, "a cell is kept between 0 and 100");
+        pitch.resetCell (3);
+        CHECK (proc.getSeqValue (0, hqh::LanePitch, 3) == before, "a double-click puts the cell back to its start value");
+        // the mouse itself: press and drag through the cells
+        {
+            auto me = [&] (juce::Point<float> p) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &pitch, &pitch, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), 1, false); };
+            const auto c5 = pitch.cellBounds (5).getCentre();
+            pitch.mouseDown (me ({ c5.x, 1.0f }));
+            CHECK (proc.getSeqValue (0, hqh::LanePitch, 5) >= 95, "mouse press at the top of a cell sets it high (%d)", proc.getSeqValue (0, hqh::LanePitch, 5));
+            pitch.mouseDrag (me ({ pitch.cellBounds (8).getCentreX(), HqhLane::cellH - 1.0f }));
+            pitch.mouseUp (me ({ pitch.cellBounds (8).getCentreX(), HqhLane::cellH - 1.0f }));
+            CHECK (proc.getSeqValue (0, hqh::LanePitch, 6) <= 5 && proc.getSeqValue (0, hqh::LanePitch, 7) <= 5 && proc.getSeqValue (0, hqh::LanePitch, 8) <= 5,
+                   "dragging sideways paints every cell passed over");
+        }
+        pitch.resetCell (5); pitch.resetCell (6); pitch.resetCell (7); pitch.resetCell (8);
+
+        // pattern buttons choose the pattern the lanes edit
+        auto* pat = dynamic_cast<HqhSegments*> (findById (panel, "bassPattern"));
+        CHECK (pat != nullptr && pat->getLabels().size() == 16, "16 pattern buttons");
+        if (pat != nullptr)
+        {
+            pat->choose (6);
+            CHECK (proc.getSeqPattern() == 6, "pattern button 7 chooses pattern 7");
+            panel.getLane (1).setCell (2, 40);
+            CHECK (proc.getSeqValue (6, hqh::LaneProb, 2) == 40 && proc.getSeqValue (0, hqh::LaneProb, 2) == hqh::SeqPattern (0).v[hqh::LaneProb][2],
+                   "a lane edit goes to the chosen pattern");
+            pat->choose (0);
+        }
+
+        // saved with the project, and a project from before the lanes opens with the starting patterns
+        pitch.setCell (9, 33);
+        setReal (param (proc, bassSeqOn), 1.0f);
+        setReal (param (proc, bassRoot), 4.0f);
+        setReal (param (proc, bassPattern), 6.0f);
+        setReal (param (proc, bassProb), 0.7f);
+        setReal (param (proc, bassGate), 0.25f);
+        setReal (param (proc, bassAccent), 0.9f);
+        juce::MemoryBlock state;
+        proc.getStateInformation (state);
+        {
+            HarmoniqhordAudioProcessor other;
+            other.setStateInformation (state.getData(), (int) state.getSize());
+            CHECK (other.getSeqValue (0, hqh::LanePitch, 9) == 33 && other.getSeqValue (6, hqh::LaneProb, 2) == 40, "lanes are saved and restored");
+            compareAll (proc, other, "second-slice controls saved and restored", true);
+            CHECK (other.getSeqPattern() == 6, "the chosen pattern is restored");
+        }
+        {
+            // an old project: the same state without the lane data and the six new controls
+            if (auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+            {
+                xml->removeAttribute ("bassSeqData");
+                for (const char* id : { bassSeqOn, bassRoot, bassPattern, bassProb, bassGate, bassAccent })
+                    if (auto* e = xml->getChildByAttribute ("id", id)) xml->removeChildElement (e, true);
+                juce::MemoryBlock old;
+                juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                HarmoniqhordAudioProcessor other;
+                other.setStateInformation (old.getData(), (int) old.getSize());
+                CHECK (other.getSeqValue (0, hqh::LanePitch, 9) == hqh::SeqPattern (0).v[hqh::LanePitch][9], "an older project gets the starting patterns");
+                CHECK (param (other, bassSeqOn)->getValue() == 0.0f && param (other, bassProb)->getValue() == 1.0f, "an older project has the new controls at their defaults (Sequenced bass off, Prob 100%%)");
+            }
+        }
+
+        // hidden: the new parts go with the section
+        panel.getSeqToggle().click();
+        CHECK (! findById (panel, "bassPattern")->isVisible() && ! findById (panel, "bassSeqOn")->isVisible() && ! panel.getRootBox().isVisible() && ! panel.getLane (0).isVisible()
+               && ! findById (panel, "bassProb")->isVisible(), "hidden: pattern buttons, Sequenced bass, Root, lanes and the new knobs are gone");
+        panel.getSeqToggle().click();
+    }
+
+    // ---- the sound: Sequenced bass changes what the bass plays, off it is the same as before, automation stays stable
+    {
+        auto bassPeakRun = [] (bool seqOn, bool wiggle, float* peakOut, double* energyOut)
+        {
+            Runner r (48000.0);
+            setReal (param (r.proc, autoBass), 1.0f);
+            setReal (param (r.proc, rhythmRun), 1.0f);
+            setReal (param (r.proc, bassSeqOn), seqOn ? 1.0f : 0.0f);
+            juce::Random rnd (11);
+            juce::AudioBuffer<float> buf (2, 512);
+            juce::MidiBuffer chord;
+            chord.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+            bool bad = false;
+            float peak = 0.0f;
+            double energy = 0.0;
+            for (int blk = 0; blk < 600; ++blk)
+            {
+                if (wiggle && blk % 2 == 0)
+                {
+                    setReal (param (r.proc, bassProb), rnd.nextFloat());
+                    setReal (param (r.proc, bassGate), rnd.nextFloat());
+                    setReal (param (r.proc, bassAccent), rnd.nextFloat());
+                    setReal (param (r.proc, bassRoot), (float) rnd.nextInt (13));
+                    setReal (param (r.proc, bassPattern), (float) rnd.nextInt (16));
+                    setReal (param (r.proc, bassNotes), (float) rnd.nextInt (2));
+                    setReal (param (r.proc, bassVary), rnd.nextFloat());
+                    for (int i = 0; i < 6; ++i) r.proc.setSeqValue (rnd.nextInt (16), rnd.nextInt (4), rnd.nextInt (16), rnd.nextInt (101));
+                }
+                buf.clear();
+                juce::MidiBuffer mm;
+                if (blk == 0) mm = chord;
+                r.proc.processBlock (buf, mm);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < 512; ++i)
+                    {
+                        const float v = buf.getSample (c, i);
+                        if (! std::isfinite (v)) bad = true;
+                        peak = std::max (peak, std::fabs (v));
+                        energy += (double) v * v;
+                    }
+            }
+            *peakOut = bad ? 99.0f : peak;
+            *energyOut = energy;
+        };
+        float pOff = 0, pOn = 0, pWig = 0;
+        double eOff = 0, eOn = 0, eWig = 0;
+        bassPeakRun (false, false, &pOff, &eOff);
+        bassPeakRun (true, false, &pOn, &eOn);
+        bassPeakRun (true, true, &pWig, &eWig);
+        CHECK (pOff > 0.01f && pOn > 0.01f, "bass runs: sound with Sequenced bass off (%.2f) and on (%.2f)", pOff, pOn);
+        CHECK (std::fabs (eOff - eOn) > 1.0e-6 * eOff, "Sequenced bass on plays a different line than off");
+        CHECK (pWig < 1.5f, "Sequenced bass: lanes, Prob, Gate, Accent, Root and pattern moved at random: stable (peak %.2f)", pWig);
+        std::printf ("sequenced bass: energy off %.1f, on %.1f; automation peak %.2f\n", eOff, eOn, pWig);
+    }
 }
 
 int main (int argc, char** argv)

@@ -11,6 +11,8 @@ Status: **version 0.4.0 (milestone 4, first slice) was tested in Logic on both M
 and works.** 0.1.0 (strum, chords), 0.2.0 (rhythm section, host tempo), 0.3.0 (the 27 chord mode) and 0.4.0 (the Bass
 sequencer section: Vary, Direction, Scale with passing notes, Seed, and the BASS SEQ show/hide switch) are finished. The
 dimmed parts of the Bass sequencer section are still to come.
+**Version 0.5.0 (milestone 4, second slice: Sequenced bass with pattern buttons 1 to 16 and the Pitch, Prob, Gate and Accent
+lanes, Root, Prob / Gate / Accent knobs) was tested in Logic on both Macs on 2026-11-28 and works.**
 
 ## Playing it
 

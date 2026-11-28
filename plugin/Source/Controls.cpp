@@ -612,3 +612,110 @@ void HqhPlate::mouseDown (const juce::MouseEvent& e)
 }
 void HqhPlate::mouseDrag (const juce::MouseEvent& e) { strumMove (gateAt (e.position.y)); }
 void HqhPlate::mouseUp (const juce::MouseEvent&) { strumUp(); }
+
+// ------------------------------------------------------------------------------------------------ step lanes
+
+HqhLane::HqhLane (HarmoniqhordAudioProcessor& p, int l) : proc (p), lane (juce::jlimit (0, hqh::kSeqLanes - 1, l))
+{
+    setSize (bandW, juce::roundToInt (cellH));
+}
+
+juce::Rectangle<float> HqhLane::cellBounds (int step) const
+{
+    return { (float) step * stepPitch, 0.0f, cellW, cellH };
+}
+
+int HqhLane::cellAt (float x) const
+{
+    return juce::jlimit (0, hqh::kSeqSteps - 1, (int) std::floor ((x + (stepPitch - cellW) * 0.5f) / stepPitch));
+}
+
+int HqhLane::valueAt (float y) const
+{
+    return juce::jlimit (0, 100, juce::roundToInt (100.0f * (1.0f - (y - 1.0f) / (cellH - 2.0f))));
+}
+
+void HqhLane::setCell (int step, int value)
+{
+    proc.setSeqValue (proc.getSeqPattern(), lane, step, value);
+    repaint();
+}
+
+void HqhLane::resetCell (int step)
+{
+    proc.resetSeqStep (proc.getSeqPattern(), lane, step);
+    repaint();
+}
+
+void HqhLane::mouseDown (const juce::MouseEvent& e)
+{
+    if (! isEnabled() || e.mods.isRightButtonDown()) return;
+    lastCell = cellAt (e.position.x);
+    setCell (lastCell, valueAt (e.position.y));
+}
+
+void HqhLane::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! isEnabled() || lastCell < 0) return;
+    const int cell = cellAt (e.position.x);
+    const int v = valueAt (e.position.y);
+    const int dir = cell >= lastCell ? 1 : -1;
+    for (int c = lastCell; c != cell + dir; c += dir)       // every cell passed over gets the value (a fast sweep leaves no gaps)
+        setCell (c, v);
+    lastCell = cell;
+}
+
+void HqhLane::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! isEnabled()) return;
+    resetCell (cellAt (e.position.x));
+}
+
+int HqhLane::signature() const
+{
+    const int pat = proc.getSeqPattern();
+    int h = 17;
+    for (int s = 0; s < hqh::kSeqSteps; ++s) h = h * 31 + proc.getSeqValue (pat, lane, s);
+    if (lane == hqh::LanePitch)
+    {
+        // the note names depend on the chord, Notes, Scale and Root
+        const auto c = proc.getChord();
+        h = h * 31 + c.root + 16 * c.rows + 128 * proc.seqPitchNow (0) + 4096 * proc.seqPitchNow (100) + 65536 * proc.seqPitchNow (50);
+    }
+    if (lane != hqh::LaneProb)
+        for (int s = 0; s < hqh::kSeqSteps; ++s) h = h * 31 + (proc.getSeqValue (pat, hqh::LaneProb, s) > 0 ? 1 : 0);
+    return h * 31 + proc.seqStepsNow() * 7 + proc.getSeqPlayStep() + 2;
+}
+
+void HqhLane::paint (juce::Graphics& g)
+{
+    const ScopedOrigin origin (this);
+    const int pat = proc.getSeqPattern();
+    const int steps = proc.seqStepsNow();
+    const int playing = proc.getSeqPlayStep();
+    for (int c = 0; c < hqh::kSeqSteps; ++c)
+    {
+        const auto r = cellBounds (c).reduced (0.5f);
+        if (! g.getClipBounds().intersects (r.getSmallestIntegerContainer())) continue;
+        const int v = proc.getSeqValue (pat, lane, c);
+        const bool inBar = c < steps;
+        const bool canPlay = lane == hqh::LaneProb || proc.getSeqValue (pat, hqh::LaneProb, c) > 0;
+        const float a = inBar ? 1.0f : dimAlpha;
+        g.setColour (skirt().withAlpha (a));
+        g.fillRoundedRectangle (r, 3.0f);
+        float h = r.getHeight() * (float) v / 100.0f;
+        if (lane == hqh::LanePitch) h = juce::jmax (h, 2.0f);                // a bar at the bottom is still a note
+        if (h > 0.1f)
+        {
+            g.setColour (gold().withAlpha (a * (canPlay ? (lane == hqh::LanePitch ? 0.55f : 0.75f) : 0.28f)));
+            g.fillRect (r.getX() + 1.0f, r.getBottom() - h, r.getWidth() - 2.0f, h);
+        }
+        const bool hot = c == playing && inBar;
+        g.setColour (hot ? lamp() : skirtLine().withAlpha (a));
+        g.drawRoundedRectangle (r, 3.0f, hot ? 1.2f : 0.8f);
+        if (lane == hqh::LanePitch)
+            textIn (g, HqhDraw::noteName (proc.seqPitchNow (v)), font (8.5f, false, 0.0f), r.getCentreX(), r.getCentreY() + 3.0f,
+                    (canPlay ? text() : faint()).withAlpha (a), juce::Justification::centred);
+    }
+}
+

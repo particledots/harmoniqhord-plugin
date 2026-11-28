@@ -12,6 +12,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <harmoniqhord/Engine.h>
+#include <harmoniqhord/SeqBass.h>
+#include <array>
 #include "Parameters.h"
 
 namespace HqhMidi
@@ -87,6 +89,21 @@ public:
     bool isSeqShown() const { return seqShown.load(); }
     void setSeqShown (bool b) { seqShown = b; }
 
+    // ---- the Sequenced bass's step lanes (milestone 4, second slice) ----------------------------------------------
+    // 16 patterns of four lanes of 16 steps (hqh::SeqPattern), each value 0 to 100. They are saved with the project (property
+    // "bassSeqData") but are not controls, so they cannot be automated; the pattern that plays IS a control (Bass pattern).
+    // The panel writes them on the message thread; the audio thread copies the chosen pattern once per block.
+    int getSeqValue (int pattern, int lane, int step) const;
+    void setSeqValue (int pattern, int lane, int step, int value);
+    void resetSeqStep (int pattern, int lane, int step);              // back to the starting value of that step
+    hqh::SeqPattern copySeqPattern (int pattern) const;
+    int getSeqPattern() const;                                        // the chosen pattern (the Bass pattern control), 0 to 15
+    // The lane step the Sequenced bass read last, for the panel's play marker (-1: nothing is playing from the lanes).
+    int getSeqPlayStep() const { return seqPlayStep.load (std::memory_order_relaxed); }
+    // The notes the PITCH lane gives right now (for the panel: the note name in each step).
+    int seqPitchNow (int value) const;
+    int seqStepsNow() const;                                          // how many lane steps the chosen rhythm uses (16, 12 or 8)
+
 private:
     struct GuiEvent { enum Type { PlateOn, PlateOff, ChordDown, ChordUp, InstantOff } type = PlateOn; int a = 0, b = 0; };
     void pushEvent (const GuiEvent&);
@@ -110,6 +127,10 @@ private:
     std::atomic<float> *pMode {}, *pRhythm27 {}, *pRhythm27b {};
     std::atomic<float> *pRhythmVol {}, *pTempo {}, *pTempoSync {}, *pRhythm84 {}, *pRun {}, *pSyncStart {}, *pAutoBass {}, *pBassVol {};
     std::atomic<float> *pBassVary {}, *pBassDirection {}, *pBassScale {}, *pBassNotes {}, *pBassSeed {};
+    std::atomic<float> *pBassSeqOn {}, *pBassRoot {}, *pBassPattern {}, *pBassProb {}, *pBassGate {}, *pBassAccent {};
+    std::array<std::atomic<std::uint8_t>, hqh::kSeqBytes> seqData;
+    std::atomic<int> seqPlayStep { -1 };
+    void resetSeqData();
     std::atomic<float> hostBpmShown { 0.0f };
     void updateRhythm();                              // tempo, the host's position, the rhythm controls: once per block
 
