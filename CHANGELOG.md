@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0: milestone 4, second slice: the step lanes of the Bass sequencer (built, not yet tested in Logic)
+## 0.5.0: milestone 4, second slice: the step lanes of the Bass sequencer (tested in Logic on both Macs, 2026-11-28: works)
 
 - **Sequenced bass** (new switch beside the pattern buttons). Off (the default) the bass is exactly the 0.4.0 bass. On, the auto
   bass plays from four step lanes instead of the rhythm's own bass text: **Pitch, Prob, Gate, Accent**, 16 steps each,
@@ -19,6 +19,7 @@
   `bassProb`, `bassGate`, `bassAccent`. An older project opens with Sequenced bass off, Prob 100%, Gate and Accent at centre and the starting patterns.
 - Still dimmed artwork: Chain, Ratchet / Octave / Condition lanes, Reverse / Inverse / Transpose / Mutate, Swing, Loop, Roll.
 - Hidden panel (BASS SEQ off): unchanged from 0.3.0.
+- Tested: M4 Mac mini (Logic 11.2.2) and Intel Mac (Logic 10.7.8): lanes, pattern buttons, Prob, Gate, Root, hide and show, save and reopen all as described. Intel CPU: one instance under 10%.
 - Engine self-test and plugin-layer check: both pass (see the CI run). New goldens `check/golden/layout-0.5.0.txt` (47 controls)
   and `params-3.txt`, written by hand.
 
