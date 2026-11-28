@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0: final layout (waiting for a last look in Logic)
+
+- Layout only; no sound, control or saved-project changes from 0.7.0 (still 47 control ids).
+- **Rhythm** spans the full width. Its buttons fill the left column; START / STOP and the three options share one row; its three
+  knobs sit on the same columns as the right half of Tune the voice.
+- **Bass sequencer knobs** are full size, in two even rows on the same columns: Vary and Seed on top, Prob, Gate and Accent under them.
+- The five edit buttons are evenly spaced under the lanes; Sequenced bass lines up with the Root menu's right edge.
+- The panel is the same size as 0.7.0, shown or hidden.
+- Plugin-layer check: 373 checks; a picture of the panel with the section hidden was added to the build's pictures.
+
 ## 0.7.0: milestone 4, fourth slice: Chain, and a cleaner panel (tested in Logic on both Macs, 2026-11-28: works)
 
 - **Chain works.** Switch CHAIN on (beside the pattern buttons) and the patterns play one after another by themselves. A new row under

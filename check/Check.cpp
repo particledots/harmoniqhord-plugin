@@ -922,6 +922,11 @@ static void writeSnapshots (const juce::File& dir)
     }
     {
         Runner r (48000.0);
+        r.proc.setSeqShown (false);
+        shoot (r.proc, "panel-bass-seq-hidden-100.png");
+    }
+    {
+        Runner r (48000.0);
         setReal (param (r.proc, HqhParams::chordRoot), 6.0f);
         setReal (param (r.proc, HqhParams::chordMajor), 0.0f);
         setReal (param (r.proc, HqhParams::chordMinor), 1.0f);
@@ -1244,7 +1249,7 @@ static void testBassSeqPlugin()
         if (! (r84 && run && vary && seed && dirBox)) return;
         CHECK (vary->isVisible() && seed->isVisible() && dirBox->isVisible() && findById (panel, "bassScale")->isVisible() && findById (panel, "bassNotes")->isVisible(),
                "shown: the section's controls show");
-        CHECK (r84->getBounds() == juce::Rectangle<int> (30, 514 + HqhStyle::seqExtra, 300, 48), "shown: Rhythm sits %d units lower", HqhStyle::seqExtra);
+        CHECK (r84->getBounds() == juce::Rectangle<int> (30, 516 + HqhStyle::seqExtra, 510, 48), "shown: Rhythm sits %d units lower", HqhStyle::seqExtra);
 
         // the switch hides it: the panel is the 0.3.0 panel again
         auto& toggle = panel.getSeqToggle();
@@ -1252,8 +1257,8 @@ static void testBassSeqPlugin()
         CHECK (! proc.isSeqShown() && ! toggle.isOn(), "the switch hides the section");
         CHECK (ed->getWidth() == HqhStyle::panelW && ed->getHeight() == HqhStyle::panelH, "hidden: window %d x %d is the 0.3.0 size", ed->getWidth(), ed->getHeight());
         CHECK (! vary->isVisible() && ! seed->isVisible() && ! dirBox->isVisible(), "hidden: the section's controls are gone");
-        CHECK (r84->getBounds() == juce::Rectangle<int> (30, 514, 300, 48), "hidden: Rhythm is where 0.3.0 had it");
-        CHECK (run->getBounds().getY() == 570, "hidden: START / STOP is where 0.3.0 had it");
+        CHECK (r84->getBounds() == juce::Rectangle<int> (30, 516, 510, 48), "hidden: the rhythm buttons fill the left column (1.0.0 layout)");
+        CHECK (run->getBounds().getY() == 583, "hidden: START / STOP sits on the row under the buttons (1.0.0 layout)");
         auto* tempoKnob = findById (panel, "tempo");
         CHECK (tempoKnob != nullptr && std::abs (tempoKnob->getBounds().getCentreY() - (tempoShownY - HqhStyle::seqExtra)) <= 1, "hidden: the tempo knob is %d units higher (%d, shown %d)", HqhStyle::seqExtra, tempoKnob ? tempoKnob->getBounds().getCentreY() : -1, tempoShownY);
 
