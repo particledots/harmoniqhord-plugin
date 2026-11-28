@@ -54,9 +54,9 @@ const std::vector<HarmoniqhordPanel::KnobSpec>& HarmoniqhordPanel::knobSpecs()
         { vibratoRate,  "VIB. RATE", 284.0f, yC, 0 }, { vibratoDepth, "VIB. DEPTH", 390.0f, yC, 0 },
         { decayTilt,    "DECAY TILT", 496.0f, yC, 0 }, { plateSmear,   "SMEAR",   602.0f, yC, 0 },
         { velocity,     "VELOCITY",  708.0f, yC, 0 }, { plateOctave, "PLATE OCT.", 814.0f, yC, 0 },
-        // Rhythm (arrives in M2)
-        { rhythmVolume, "RHYTHM",    380.0f, yD, 1 }, { tempo,       "TEMPO",    448.0f, yD, 1 },
-        { bassVolume,   "BASS",      516.0f, yD, 1 },
+        // Rhythm
+        { rhythmVolume, "RHYTHM",    380.0f, yD, 0 }, { tempo,       "TEMPO",    448.0f, yD, 0 },
+        { bassVolume,   "BASS",      516.0f, yD, 0 },
         // Keyboard (later)
         { keyboardVolume, "KEY VOL.", 616.0f, yD, 2 }, { keyboardOctave, "OCTAVE", 716.0f, yD, 2 },
         { transpose,    "TRANSPOSE", 816.0f, yD, 2 },
@@ -122,19 +122,16 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
     segs (chordNotes, { "3 notes", "All chord notes" },                   { 690, 292, 170, 30 }, Kind::List);
     segs (quality,    { "Normal 2x", "High 4x" },                        { 690, 324, 170, 30 }, Kind::List);
 
-    // Rhythm (M2): everything dimmed and unclickable
+    // Rhythm (live since milestone 2)
     {
-        auto& g10 = segs (rhythm84, upperNames (HqhParams::rhythm84Names()), { 30, 514, 300, 48 }, Kind::Grid, 0, 5);
-        g10.setEnabled (false); g10.setAlpha (dimAlpha);
-        auto& run = segs (rhythmRun, { "START / STOP" }, { 30, 570, (int) std::ceil (HqhSegments::naturalWidth ("START / STOP", Kind::Round)), 34 }, Kind::Round);
-        run.setEnabled (false); run.setAlpha (dimAlpha);
+        segs (rhythm84, upperNames (HqhParams::rhythm84Names()), { 30, 514, 300, 48 }, Kind::Grid, 0, 5);
+        segs (rhythmRun, { "START / STOP" }, { 30, 570, (int) std::ceil (HqhSegments::naturalWidth ("START / STOP", Kind::Round)), 34 }, Kind::Round);
         float x = 30.0f;
         const struct { const char* id; const char* label; } opts[3] = { { syncStart, "SYNC START" }, { autoBass, "AUTO BASS" }, { tempoSync, "HOST TEMPO" } };
         for (const auto& o : opts)
         {
             const int w = (int) std::ceil (HqhSegments::naturalWidth (o.label, Kind::Option));
-            auto& s = segs (o.id, { o.label }, { (int) x, 610, w, 26 }, Kind::Option);
-            s.setEnabled (false); s.setAlpha (dimAlpha);
+            segs (o.id, { o.label }, { (int) x, 610, w, 26 }, Kind::Option);
             x += (float) w + 14.0f;
         }
     }
@@ -179,6 +176,11 @@ void HarmoniqhordPanel::updateTexts()
     for (size_t i = 0; i < specs.size(); ++i)
         if (auto* prm = proc.getValueTreeState().getParameter (specs[i].id))
             valueTexts[i] = prm->getCurrentValueAsText();
+    // Tempo: while "Follow host tempo" is on and the host gives its tempo, the knob has no say: show the host's
+    if (proc.getHostBpm() > 0.0f && proc.getValueTreeState().getRawParameterValue (HqhParams::tempoSync)->load() > 0.5f)
+        for (size_t i = 0; i < specs.size(); ++i)
+            if (juce::String (specs[i].id) == HqhParams::tempo)
+                valueTexts[i] = "HOST " + juce::String (juce::roundToInt (proc.getHostBpm()));
     const auto c = proc.getChord();
     chordName = chordNameFor (c.root, c.rows);
 }
@@ -244,7 +246,7 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
         { kLeftX,  kRowB, kLeftW,  kRowKnobH, "LEVELS", false },
         { kRightX, kRowB, kRightW, kRowKnobH, "PLAY OPTIONS", false },
         { kLeftX,  kRowC, 851.0f,  kRowKnobH, "TUNE THE VOICE", false },
-        { kLeftX,  kRowD, kLeftW,  kRowDH,    "RHYTHM  \xc2\xb7  M2", true },
+        { kLeftX,  kRowD, kLeftW,  kRowDH,    "RHYTHM", false },
         { kRightX, kRowD, kRightW, kRowDH,    "KEYBOARD  \xc2\xb7  LATER", true },
     };
     for (const auto& f : frames)

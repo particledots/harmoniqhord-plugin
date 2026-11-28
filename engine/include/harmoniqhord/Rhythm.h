@@ -1,0 +1,135 @@
+// The rhythm section: the step clock, the five drum voices, the auto bass and the organ stabs. Plain C++17, no JUCE.
+//
+// What it does, in one paragraph. When started it steps through the chosen pattern (RhythmPatterns.h) at the tempo it is
+// given. Each step can hit the five drums (BD, SD, HH, CL, CY), play a bass note that follows the chord, and open the
+// organ for a stab. The drums are made from noise and sine pulses, the way the original's circuit describes (noise through a
+// gate for the hats, cymbal and snare; pulse generators for the bass drum, claves and snare); the sounds themselves are
+// original. The bass is a soft square wave. Everything runs at the project sample rate; the engine adds the result to its
+// oversampled path before the limiter, so there is no extra non-linear stage.
+//
+// Tempo and the host. The wrapper gives the tempo (the knob, or the host's when "Follow host tempo" is on). When it also
+// gives the host's position (host playing), the clock is locked to it: a start waits for the next step of the host's grid,
+// the pattern's beats line up with the host's beats, and when the host jumps (a loop, a relocate) the clock jumps with it.
+// With the host stopped, or in the Standalone, the clock runs free from step 0.
+//
+// Sync start: the rhythm is armed and waits for the next chord press (a chord button or a chord root key), then starts.
+// [I] the manuals I may use do not say more than that; the sync-start behaviour is an inference.
+//
+// Threads: audio thread only (prepare() once before).
+
+#pragma once
+
+#include "Chords.h"
+#include "Params.h"
+#include "RhythmPatterns.h"
+
+namespace hqh
+{
+    struct RhythmSettings
+    {
+        int pattern = 0;
+        bool run = false;           // the Start / stop control
+        bool syncStart = false;
+        bool autoBass = false;
+        double bpm = 120.0;
+    };
+
+    // What happened (read by the self-test and the panel; never by the sound).
+    struct RhythmStats
+    {
+        long stepsFired = 0;
+        int lastStep = -1;
+        long bassNotes = 0;
+        int lastBassMidi = -1;
+        long drumHits = 0;
+    };
+
+    class Rhythm
+    {
+    public:
+        void prepare (double sampleRate);
+        void reset();                                         // everything off, not running
+        void silence();                                       // the voices only (Instant off); the clock keeps its state
+
+        void setSettings (const RhythmSettings&);             // once per block
+        // lock: the host is playing and its position is known; hostSteps = host position in sixteenth notes
+        void setHost (bool lock, double hostSteps);
+        void setChord (int root, int rows, bool active);      // what the bass follows ("active": a chord may sound)
+        void chordPressed();                                  // a chord button or key went down (starts a Sync start)
+
+        // One project-rate sample. drums and bass are at their own full level (the engine applies the two volumes).
+        void tick (float& drums, float& bass);
+
+        bool running() const { return running_; }
+        bool waiting() const { return armed_; }
+        bool stabOpen() const { return stabLeft_ > 0; }
+        double bpm() const { return bpm_; }
+        double position() const { return pos_; }              // in steps, 0 .. steps in the pattern
+        bool locked() const { return lockedRun_; }
+        const RhythmStats& stats() const { return stats_; }
+
+        // The semitones above the chord's root of a bass letter (R T F S O).
+        static int bassOffset (char letter, int rows);
+        // When inside its step a step sounds: the "and" of a beat comes late in a shuffle.
+        static double stepTime (const PatternDef&, int step);
+
+    private:
+        struct Env
+        {
+            float v = 0.0f, peak = 0.0f;
+            bool rising = false;
+            void hit (float p) { peak = p; rising = v < p; }
+            float step (float atkInc, float k)
+            {
+                if (rising) { v += atkInc; if (v >= peak) { v = peak; rising = false; } }
+                else if (v > 0.0f) { v *= k; if (v < 1.0e-5f) v = 0.0f; }
+                return v;
+            }
+            bool alive() const { return v > 0.0f || rising; }
+        };
+        struct BassVoice
+        {
+            float phase = 0.0f, inc = 0.0f, env = 0.0f;
+            int state = 0;                  // 0 idle, 1 attack, 2 sounding, 3 release
+            long gateLeft = 0;
+        };
+        enum Drum { BD, SD, HH, CL, CY };
+
+        void start();
+        void fire (int step);
+        void trigger (int drum, float vel);
+        void triggerBass (char letter);
+        int firstStepAtOrAfter (double pos) const;
+        int steps() const { return kPatterns84[pattern_].steps; }
+        static float noise (unsigned& s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (float) (int) s * (1.0f / 2147483648.0f); }
+
+        double fs_ = 48000.0, bpm_ = 0.0, stepsPerSample_ = 0.0, stepSamples_ = 0.0;
+        int pattern_ = 0;
+        bool runRequested_ = false, running_ = false, armed_ = false, syncStart_ = false, autoBass_ = false;
+        bool lockedRun_ = false;
+        double pos_ = 0.0;
+        int nextStep_ = 0;
+        bool hostLock_ = false;
+        double hostSteps_ = 0.0;
+        long stabLeft_ = 0;
+
+        int root_ = 0, rows_ = RowMajor;
+        bool chordActive_ = true;
+
+        // voices
+        Env envBD_, envPitch_, envSD_, envSDtone_, envHH_, envCL_, envCY_;
+        float phBD_ = 0.0f, phSD_ = 0.0f, phCL_ = 0.0f;
+        float lpSD_ = 0.0f, hh1_ = 0.0f, hh2_ = 0.0f, cy1_ = 0.0f, cy2_ = 0.0f;
+        unsigned noiseState_ = 22222u;
+        BassVoice bass_[2];
+        int bassLast_ = 0;
+        float bassLp_ = 0.0f;
+
+        // per-sample constants
+        float atk_ = 0.0f, kBD_ = 0.0f, kPitch_ = 0.0f, kSD_ = 0.0f, kSDtone_ = 0.0f, kHH_ = 0.0f, kCL_ = 0.0f, kCY_ = 0.0f;
+        float aSD_ = 0.0f, aHH_ = 0.0f, aCY_ = 0.0f, aBass_ = 0.0f;
+        float bassAtk_ = 0.0f, bassDecay_ = 0.0f, bassRel_ = 0.0f;
+
+        RhythmStats stats_;
+    };
+}

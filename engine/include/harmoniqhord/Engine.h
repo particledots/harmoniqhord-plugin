@@ -16,6 +16,7 @@
 #include <vector>
 #include "Chords.h"
 #include "Params.h"
+#include "Rhythm.h"
 
 namespace hqh
 {
@@ -64,6 +65,12 @@ namespace hqh
         // "active" = the plate may be struck (Chord hold on, or a chord is held).
         void setChord (int root, int rows);
         void setChordState (bool held, bool active);
+
+        // The rhythm section (milestone 2). Once per block: the settings, then the host's position.
+        void setRhythm (const RhythmSettings& s) { rhythm.setSettings (s); }
+        void setHostTransport (bool lock, double hostSteps) { rhythm.setHost (lock, hostSteps); }
+        void chordPressed() { rhythm.chordPressed(); }       // a chord button or chord key went down (starts a Sync start)
+        const Rhythm& rhythmState() const { return rhythm; }
 
         void gateOn (int gate, float velocity01);
         void gateOff (int gate);
@@ -129,10 +136,11 @@ namespace hqh
         }
 
         Frame makeFrame (int factor) const;
-        float renderBase (Path&, const Frame&);
+        float renderBase (Path&, const Frame&, float ext);
         void trigger (Core&, int gate, float level, float freqHz);
         void gateOffInternal (int gate);
         void killAll();
+        void syncRhythmChord() { rhythm.setChord (chordRoot, chordRows, chordActive); }
         void maybeStartQualityFade();
         static float limiter (float x);
         static float polyBlep (float t, float dt);
@@ -140,7 +148,9 @@ namespace hqh
 
         double fs = 48000.0;
         Params P;
-        Smooth sVolume, sTune, sV1, sV2, sSustain, sChordVol, sTilt, sVibRate, sVibDepth, sBright;
+        Smooth sVolume, sTune, sV1, sV2, sSustain, sChordVol, sTilt, sVibRate, sVibDepth, sBright, sRhythmVol, sBassVol;
+        float gateGain[kNumGates] = {};
+        Rhythm rhythm;
         float smoothA = 0.0f;
 
         Path paths[2];

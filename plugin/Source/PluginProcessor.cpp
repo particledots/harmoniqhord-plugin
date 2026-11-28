@@ -19,6 +19,8 @@ HarmoniqhordAudioProcessor::HarmoniqhordAudioProcessor()
     pVelocity = p (velocity); pOctave = p (plateOctave); pTilt = p (decayTilt); pSmear = p (plateSmear);
     pVibRate = p (vibratoRate); pVibDepth = p (vibratoDepth); pBright = p (brightness); pChordNotes = p (chordNotes);
     pQuality = p (quality);
+    pRhythmVol = p (rhythmVolume); pTempo = p (tempo); pTempoSync = p (tempoSync); pRhythm84 = p (rhythm84);
+    pRun = p (rhythmRun); pSyncStart = p (syncStart); pAutoBass = p (autoBass); pBassVol = p (bassVolume);
     engine.setParams (readParams());
     engine.prepare (48000.0);
 }
@@ -31,6 +33,7 @@ hqh::Params HarmoniqhordAudioProcessor::readParams() const
     P.volume = f (pVolume); P.tuneCents = f (pTune); P.voice1 = f (pVoice1); P.voice2 = f (pVoice2);
     P.sustain = f (pSustain); P.chordVolume = f (pChordVol); P.velocity = f (pVelocity); P.decayTilt = f (pTilt);
     P.smear = f (pSmear); P.vibratoRate = f (pVibRate); P.vibratoDepth = f (pVibDepth); P.brightness = f (pBright);
+    P.rhythmVolume = f (pRhythmVol); P.bassVolume = f (pBassVol);
     P.heldNote = i (pHeld); P.plateOctave = i (pOctave); P.chordNotes = i (pChordNotes); P.quality = i (pQuality);
     return P;
 }
@@ -55,6 +58,36 @@ void HarmoniqhordAudioProcessor::prepareToPlay (double sampleRate, int)
     const auto c = getChord();
     engine.setChord (c.root, c.rows);
     updateChordState();
+}
+
+// ------------------------------------------------------------------------------------------------ rhythm
+
+// The tempo is the Tempo knob, or the host's tempo when "Follow host tempo" is on and the host gives one. When the host is
+// also playing and gives its position, the rhythm is locked to that position (its beats are the host's beats); otherwise it
+// runs free from the moment Start is pressed.
+void HarmoniqhordAudioProcessor::updateRhythm()
+{
+    double hostBpm = 0.0, ppq = 0.0;
+    bool havePpq = false, playing = false;
+    if (auto* head = getPlayHead())
+        if (auto pos = head->getPosition())
+        {
+            if (auto b = pos->getBpm()) hostBpm = *b;
+            if (auto q = pos->getPpqPosition()) { ppq = *q; havePpq = true; }
+            playing = pos->getIsPlaying();
+        }
+    const bool follow = pTempoSync->load() > 0.5f;
+    const bool haveTempo = hostBpm >= 1.0 && hostBpm <= 1000.0;
+    hostBpmShown.store (haveTempo ? (float) hostBpm : 0.0f, std::memory_order_relaxed);
+
+    hqh::RhythmSettings s;
+    s.pattern = juce::jlimit (0, hqh::kNumRhythms84 - 1, juce::roundToInt (pRhythm84->load()));
+    s.run = pRun->load() > 0.5f;
+    s.syncStart = pSyncStart->load() > 0.5f;
+    s.autoBass = pAutoBass->load() > 0.5f;
+    s.bpm = (follow && haveTempo) ? hostBpm : (double) pTempo->load();
+    engine.setHostTransport (follow && playing && havePpq, ppq * 4.0);      // (ppq counts quarter notes; steps are sixteenths)
+    engine.setRhythm (s);
 }
 
 // ------------------------------------------------------------------------------------------------ chord
@@ -122,7 +155,7 @@ void HarmoniqhordAudioProcessor::handleGuiEvent (const GuiEvent& e)
     {
         case GuiEvent::PlateOn:    engine.gateOn (e.a, kMouseVelocity); break;
         case GuiEvent::PlateOff:   engine.gateOff (e.a); break;
-        case GuiEvent::ChordDown:  guiChordIsDown = true; setEffectiveChord (e.a, e.b); updateChordState(); break;
+        case GuiEvent::ChordDown:  guiChordIsDown = true; setEffectiveChord (e.a, e.b); updateChordState(); engine.chordPressed(); break;
         case GuiEvent::ChordUp:    guiChordIsDown = false; updateChordState(); break;
         case GuiEvent::InstantOff: allOff(); break;
     }
@@ -150,6 +183,7 @@ void HarmoniqhordAudioProcessor::midiNoteOn (int note, float velocity)
         rootStack[rootCount++] = root;
         setEffectiveChord (root, rowsOf (rowKeys));
         updateChordState();
+        engine.chordPressed();                                    // a Sync start begins with the chord
     }
     else if (note == kRowMajor || note == kRowMinor || note == kRowSeventh)
     {
@@ -229,6 +263,7 @@ void HarmoniqhordAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             setEffectiveChord (root, rows);
         }
     }
+    updateRhythm();                                                    // (before the events: a chord press may start a Sync start)
     const bool instantNow = pInstantOff->load() > 0.5f;
     if (instantNow && ! lastInstantOff) allOff();
     lastInstantOff = instantNow;
@@ -272,7 +307,7 @@ void HarmoniqhordAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
         auto child = state.getChild (i);
         const auto id = child["id"].toString();
         auto put = [&] (float v) { child.setProperty ("value", (double) v, nullptr); };
-        if (id == HqhParams::instantOff)         state.removeChild (i, nullptr);
+        if (id == HqhParams::instantOff || id == HqhParams::rhythmRun) state.removeChild (i, nullptr);   // momentary: never saved
         else if (! useEffective) {}
         else if (id == HqhParams::chordRoot)     put ((float) c.root);
         else if (id == HqhParams::chordMajor)    put ((c.rows & hqh::RowMajor) ? 1.0f : 0.0f);
@@ -295,6 +330,7 @@ void HarmoniqhordAudioProcessor::setStateInformation (const void* data, int size
             apvts.replaceState (tree);
             if (tree.hasProperty ("zoom")) setZoom ((int) tree["zoom"]);
             if (auto* prm = apvts.getParameter (HqhParams::instantOff)) prm->setValueNotifyingHost (0.0f);
+            if (auto* prm = apvts.getParameter (HqhParams::rhythmRun)) prm->setValueNotifyingHost (0.0f);      // a project never opens with the drums running
             // the plate follows the chord that was saved
             const int root = juce::jlimit (0, 11, juce::roundToInt (pRoot->load()));
             int rows = 0;

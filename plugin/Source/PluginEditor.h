@@ -31,7 +31,7 @@ public:
     // Areas redrawn 30 times a second (panel units)
     static juce::Array<juce::Rectangle<int>> liveAreas();
     // All controls' places, for the check program
-    struct KnobSpec { const char* id; const char* name; float cx, cy; int dim; };   // dim: 0 live, 1 = M2, 2 = later
+    struct KnobSpec { const char* id; const char* name; float cx, cy; int dim; };   // dim: 0 live, 2 = later (1 was Rhythm, now live)
     static const std::vector<KnobSpec>& knobSpecs();
     static constexpr float kRing = 31.0f;
 

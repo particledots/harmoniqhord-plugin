@@ -3,6 +3,7 @@
 
 add_library(harmoniqhord_engine STATIC
     src/Engine.cpp
+    src/Rhythm.cpp
 )
 
 target_include_directories(harmoniqhord_engine PUBLIC include)

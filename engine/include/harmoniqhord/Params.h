@@ -33,6 +33,8 @@ namespace hqh
         float vibratoRate = 5.5f;
         float vibratoDepth = 0.50f;
         float brightness = 0.70f;
+        float rhythmVolume = 0.50f;    // the drums (milestone 2)
+        float bassVolume = 0.50f;      // the auto bass (milestone 2)
         int heldNote = HeldRings;
         int plateOctave = 0;
         int chordNotes = ChordNotesThree;
@@ -53,6 +55,28 @@ namespace hqh
     inline constexpr double kBrightHighHz      = 16000.0;   // Brightness 1 [D]
 
     inline int gateGroup (int gate) { const int g = gate / 3; return g > 3 ? 3 : g; }
+
+    // How loud each bar of the plate is [V-schematic, read by eye]. The four resistor groups of the OM-84 schematic sit in
+    // each gate's OUTPUT (R1-R4 33K, R5-R7 24K, R8-R10 18K, R11-R13 10K; groups of 4, 3, 3, 3 bars, bar 1 the lowest). They set
+    // loudness, not decay: the decay parts are the same in every gate. Loudness is taken as 1/R, which is about 10 dB from the
+    // lowest group to the highest. The amount is the one number to change if the ear wants less or more.
+    inline constexpr int kNumLevelGroups = 4;
+    inline constexpr double kGateOutputKOhm[kNumLevelGroups] = { 33.0, 24.0, 18.0, 10.0 };
+    inline int levelGroup (int gate) { return gate < 4 ? 0 : (gate < 7 ? 1 : (gate < 10 ? 2 : 3)); }
+
+    // The gain of each of the 13 gates: 1/R, scaled so the mean power of the 13 stays what it was when all bars were equal
+    // (a strum is as loud as before; the highest bars come up, the lowest go down).
+    inline void gateGains (float* out)
+    {
+        double g[kNumGates], sum = 0.0;
+        for (int k = 0; k < kNumGates; ++k)
+        {
+            g[k] = kGateOutputKOhm[kNumLevelGroups - 1] / kGateOutputKOhm[levelGroup (k)];
+            sum += g[k] * g[k];
+        }
+        const double norm = 1.0 / std::sqrt (sum / kNumGates);
+        for (int k = 0; k < kNumGates; ++k) out[k] = (float) (g[k] * norm);
+    }
 
     // Time constant (seconds) of a gate's decay: Sustain sets it on an exponential curve, Decay tilt scales it by a power
     // of two per octave group (group 1.5 = the middle of the plate stays where Sustain puts it).

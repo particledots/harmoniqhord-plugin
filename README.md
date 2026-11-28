@@ -7,8 +7,9 @@ only; nothing is ported (the original is analog with a closed-ROM microcontrolle
 
 In Logic: **AU Instruments > particledots > HarmoniQhord** (put it on a software instrument track).
 
-Status: **milestone 1 (0.1.0) built; waiting for the Logic test.** Milestone 2 (rhythm section, host tempo) and
-milestone 3 (27 chord mode) come later and are already reserved in the control list.
+Status: **milestone 2 (0.2.0) built: the rhythm section, host tempo sync and the plate loudness fix; waiting for the Logic
+test.** Milestone 1 (0.1.0) was tested in Logic on both Macs. Milestone 3 (27 chord mode) comes later and is already
+reserved in the control list.
 
 ## Playing it
 
@@ -18,7 +19,9 @@ milestone 3 (27 chord mode) come later and are already reserved in the control l
 | Strum | Press on the plate and drag across the bars (either way); every bar entered sounds once. A tap sounds one bar. |
 | MIDI strum | C3 to C4 (MIDI 60 to 72): the 13 bars. Velocity is set by the Velocity control. |
 | MIDI chord | Hold a row key (C2 Major, D2 Minor, E2 7th) and press a root key (C1 to B1). A held root key plays the organ. |
-| Instant off | The button, F2, or "all notes off" (CC 123): everything fades in 5 ms. |
+| Instant off | The button, F2, or "all notes off" (CC 123): everything fades in 5 ms (the rhythm's drums and bass too; its clock keeps running). |
+| Rhythm | Pick one of the ten rhythm buttons, press START / STOP. The drums play; with a chord held the organ plays the pattern's stabs instead of a held block. AUTO BASS adds a bass line that follows the chord. SYNC START: START / STOP waits, and the rhythm begins with the next chord you press. |
+| Tempo | The Tempo knob (40 to 240 bpm). With HOST TEMPO on and a host that gives its tempo (Logic) the knob is ignored and the panel shows the host's tempo. If the host is also playing, the rhythm is locked to its beats: a start waits for the next sixteenth of the host's grid, and a loop or a jump of the playhead takes the rhythm with it. With the host stopped, or in the Standalone, it runs free from step 1. |
 
 Logic's note names: middle C = C3 = MIDI 60.
 
@@ -29,7 +32,25 @@ Vib. rate, Vib. depth, Decay tilt, Smear, Velocity, Plate oct. Play options: Hel
 holds while touched), Chord notes (3 notes or all), Quality (Normal 2x or High 4x oversampling). Chord hold keeps the chord
 selected after you let go (the organ still stops).
 
-Dimmed on the panel, reserved in the control list: Rhythm (milestone 2), Keyboard and Transpose (later), 27 chord (milestone 3).
+Rhythm: ten rhythm buttons (Rock 1, Rock 2, Disco, Latin, Country, March, Tango, Blues, Swing, Waltz), Start / stop, Sync
+start, Auto bass, Rhythm vol, Bass vol, Tempo, Follow host tempo. Start / stop is not saved with the project (a project never
+opens with the drums running).
+
+Dimmed on the panel, reserved in the control list: Keyboard and Transpose (later), 27 chord (milestone 3).
+
+## The rhythm patterns
+
+No document gives the original's step patterns (they sit in a closed ROM), so all ten are **original**, written as plain
+text step grids in `engine/include/harmoniqhord/RhythmPatterns.h` from general style conventions. Each pattern has a row per
+drum (BD, SD, HH, CL, CY), a bass row and an organ-stab row, one character per sixteenth note. Changing a pattern is a text
+edit in that one file. The drums are original sounds made from noise and sine pulses (the circuit has noise through a gate
+for the hats, cymbal and snare and pulse generators for the bass drum, claves and snare); the bass is a soft square wave.
+
+## The plate bars' loudness
+
+The four resistor groups in the OM-84 schematic (33K, 24K, 18K, 10K, in groups of 4, 3, 3 and 3 bars) sit in each gate's
+output and set its loudness: the low bars are quieter, the high bars louder, about 10 dB from bar 1 to bar 13. The decay
+parts are the same in every gate, so the bars decay alike (Decay tilt 0). The overall level of a strum is kept as before.
 
 ## Labels used in the design notes
 

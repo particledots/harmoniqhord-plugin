@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0: milestone 2 (built; not yet tested in Logic)
+
+- **Rhythm section is live**: ten rhythm buttons, Start / stop, Sync start (waits for the next chord press), Auto bass
+  (follows the chord: root, third, fifth, sixth, octave), Rhythm vol, Bass vol, Tempo, Follow host tempo. The "M2" tag is gone.
+- **Patterns** are original and written as plain text data (`engine/include/harmoniqhord/RhythmPatterns.h`): one row per
+  drum, a bass row, an organ-stab row; Waltz is 3/4, March 2/4, Blues and Swing have a shuffle. With the rhythm running the
+  organ plays the stabs instead of a held block.
+- **Drums** (BD, SD, HH, CL, CY) from noise and sine pulses, **bass** a soft square; both join the oversampled path before the
+  limiter (no extra non-linear stage). Instant off fades them too.
+- **Tempo and host**: the Tempo knob, or the host's tempo (shown on the panel as "HOST nnn"); when the host is playing the
+  rhythm is locked to its beats and follows loops and jumps; free running when the host is stopped or in the Standalone.
+- **Plate bars' loudness** from the schematic's four resistor groups: low bars quieter, high bars louder, about 10 dB from bar
+  1 to 13, overall strum level unchanged; decay stays equal across the bars. Voice 1 is unchanged (see the hand-off note).
+- Start / stop is not saved with a project (a project never opens with the drums running).
+- The output limiter's ceiling is 0.96 instead of 1.0, so the decimator's overshoot cannot pass full scale.
+- No control was added: the 36 ids, order, ranges and menus are exactly those of 0.1.0.
+
 ## 0.1.0: milestone 1 (built; not yet tested in Logic)
 
 - **Strum voice**: 13 gates (the touch plate), two voices (Voice 1 with vibrato, Voice 2 plain), Sustain, Decay tilt,

@@ -12,6 +12,8 @@ namespace hqh
         constexpr float kOrganGain = 0.10f;     // one organ tone (two squares) at full Chord level
         constexpr float kSilence   = 2.0e-5f;   // a gate quieter than this is closed (-94 dB)
         constexpr int kTapsPerFactor = 72;      // decimator length = 72 x factor + 1
+        constexpr float kRhythmOut = 0.45f;     // the drums at full Rhythm volume (before the master Volume)
+        constexpr float kBassOut   = 0.50f;     // the bass at full Bass volume
 
         double besselI0 (double x)
         {
@@ -82,7 +84,7 @@ namespace hqh
 
     // ------------------------------------------------------------------------------------------------ engine
 
-    Engine::Engine() {}
+    Engine::Engine() { gateGains (gateGain); }
 
     void Engine::prepare (double sampleRate)
     {
@@ -92,6 +94,7 @@ namespace hqh
         killStep = (float) (1.0 / (kKillSeconds * fs));
         Decimator::design (taps2, 2);
         Decimator::design (taps4, 4);
+        rhythm.prepare (fs);
         const int maxTaps = kTapsPerFactor * 4 + 1;
         for (auto& p : paths) p.dec.allocate (maxTaps);
         reset();
@@ -112,6 +115,7 @@ namespace hqh
         const auto& t = paths[0].factor == 4 ? taps4 : taps2;
         if (! t.empty()) paths[0].dec.init (t.data(), (int) t.size());
         snapSmoothers();
+        rhythm.reset();
         disp.killing.store (false);
         for (auto& l : disp.level) l.store (0.0f);
         disp.organ.store (0.0f);
@@ -130,11 +134,13 @@ namespace hqh
         sVibRate.t = p.vibratoRate;
         sVibDepth.t = p.vibratoDepth;
         sBright.t = p.brightness;
+        sRhythmVol.t = p.rhythmVolume;
+        sBassVol.t = p.bassVolume;
     }
 
     void Engine::snapSmoothers()
     {
-        for (Smooth* s : { &sVolume, &sTune, &sV1, &sV2, &sSustain, &sChordVol, &sTilt, &sVibRate, &sVibDepth, &sBright })
+        for (Smooth* s : { &sVolume, &sTune, &sV1, &sV2, &sSustain, &sChordVol, &sTilt, &sVibRate, &sVibDepth, &sBright, &sRhythmVol, &sBassVol })
             s->snap();
     }
 
@@ -142,6 +148,7 @@ namespace hqh
     {
         chordRoot = ((root % kNumRoots) + kNumRoots) % kNumRoots;
         chordRows = normaliseRows (rows);
+        syncRhythmChord();
     }
 
     void Engine::setChordState (bool held, bool active)
@@ -149,6 +156,7 @@ namespace hqh
         chordHeld = held;
         chordActive = active;
         if (! held) organMuted = false;
+        syncRhythmChord();
     }
 
     double Engine::tailSeconds() const
@@ -238,6 +246,7 @@ namespace hqh
         }
         for (int k = 0; k < kNumGates; ++k) srcDown[k] = false;
         organMuted = chordHeld;                // a held chord button stays quiet until it is pressed again
+        rhythm.silence();                      // the drums and the bass go too; the rhythm's clock keeps running
     }
 
     // ------------------------------------------------------------------------------------------------ voice
@@ -267,12 +276,13 @@ namespace hqh
         return v;
     }
 
-    // Transparent below 0.6, then a smooth knee up to 1.0: the only nonlinear stage, and it runs oversampled.
+    // Transparent below 0.6, then a smooth knee up to 0.96: the only nonlinear stage, and it runs oversampled. The ceiling sits
+    // a little under 1.0 so the decimator's own overshoot (about 1%) never takes the output past full scale.
     float Engine::limiter (float x)
     {
         const float a = std::fabs (x);
         if (a <= 0.6f) return x;
-        const float y = 0.6f + 0.4f * std::tanh ((a - 0.6f) * 2.5f);
+        const float y = 0.6f + 0.36f * std::tanh ((a - 0.6f) * (1.0f / 0.36f));
         return x < 0.0f ? -y : y;
     }
 
@@ -300,12 +310,13 @@ namespace hqh
         f.organN = n;
         for (int i = 0; i < n; ++i)
             f.organFreq[i] = (float) midiToHz (kPlateBaseMidi + chordRoot + iv[i]);
-        f.organOn = chordHeld && ! organMuted;
+        // With the rhythm running, the organ plays the pattern's stabs instead of a held block [brief, section 4]
+        f.organOn = chordHeld && ! organMuted && (! rhythm.running() || rhythm.stabOpen());
         f.hold = P.heldNote == HeldHolds;
         return f;
     }
 
-    float Engine::renderBase (Path& p, const Frame& fr)
+    float Engine::renderBase (Path& p, const Frame& fr, float ext)
     {
         Core& c = p.core;
         for (int j = 0; j < p.factor; ++j)
@@ -327,8 +338,9 @@ namespace hqh
                 }
                 const float inc2 = std::min (0.45f, g.freqHz * fr.incScale);
                 const float inc1 = std::min (0.45f, inc2 * fr.vib);
-                s1 += g.level * square (g.phase1, inc1);
-                s2 += g.level * square (g.phase2, inc2);
+                const float lv = g.level * gateGain[k];          // the bar's loudness (its output resistor group)
+                s1 += lv * square (g.phase1, inc1);
+                s2 += lv * square (g.phase2, inc2);
                 g.phase1 += inc1; if (g.phase1 >= 1.0f) g.phase1 -= 1.0f;
                 g.phase2 += inc2; if (g.phase2 >= 1.0f) g.phase2 -= 1.0f;
             }
@@ -352,7 +364,8 @@ namespace hqh
             c.lp2 += fr.lpA * (c.lp1 - c.lp2);
             if (std::fabs (c.lp1) < 1.0e-20f) c.lp1 = 0.0f;
             if (std::fabs (c.lp2) < 1.0e-20f) c.lp2 = 0.0f;
-            p.dec.push (limiter (c.lp2 * fr.master));
+            // the rhythm joins here: after the plate voices' Brightness filter, before the limiter (one limiter for everything)
+            p.dec.push (limiter ((c.lp2 + ext) * fr.master));
         }
         return p.dec.output();
     }
@@ -376,7 +389,7 @@ namespace hqh
         maybeStartQualityFade();
         for (int i = 0; i < numSamples; ++i)
         {
-            for (Smooth* s : { &sVolume, &sTune, &sV1, &sV2, &sSustain, &sChordVol, &sTilt, &sVibRate, &sVibDepth, &sBright })
+            for (Smooth* s : { &sVolume, &sTune, &sV1, &sV2, &sSustain, &sChordVol, &sTilt, &sVibRate, &sVibDepth, &sBright, &sRhythmVol, &sBassVol })
                 s->step (smoothA);
 
             lfo += sVibRate.v / (float) fs;
@@ -395,12 +408,16 @@ namespace hqh
                 }
             }
 
+            float drums = 0.0f, bass = 0.0f;
+            rhythm.tick (drums, bass);
+            const float ext = drums * sRhythmVol.v * kRhythmOut + bass * sBassVol.v * kBassOut;
+
             const Frame fa = makeFrame (paths[cur].factor);
-            float y = renderBase (paths[cur], fa);
+            float y = renderBase (paths[cur], fa, ext);
             if (fading)
             {
                 const Frame fb = makeFrame (paths[1 - cur].factor);
-                const float yb = renderBase (paths[1 - cur], fb);
+                const float yb = renderBase (paths[1 - cur], fb, ext);
                 y += (yb - y) * fadeT;
                 fadeT += fadeStep;
                 if (fadeT >= 1.0f) { cur = 1 - cur; fading = false; }

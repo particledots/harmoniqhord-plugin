@@ -2,14 +2,17 @@
 //
 //   1. The list of controls is exactly the one fixed in 0.1.0 (same ids, order, ranges, defaults, menu lists).
 //   2. Saved projects: this version's state comes back exactly (with the zoom and the chord played from MIDI); Instant off
-//      is never saved; every earlier version's list (from the golden files) loads.
+//      and Start / stop are never saved (a project never opens with the drums running); every earlier version's list (from
+//      the golden files) loads.
 //   3. Hosting like Logic: output-only mono and stereo, every sample rate, odd block sizes, preparing again.
 //   4. Playing: MIDI plate keys sound at the right pitch and place in the block; chord keys and row keys set the chord; the
 //      panel's chord buttons and strum plate do the same; Instant off silences; Chord hold; Held note.
 //   5. The panel: opens at every zoom size with the right window size; "HARMONIQHORD" fits its title area at every size
 //      (measured and checked in the drawn pixels); every text fits and no two texts touch; no two controls overlap; later
-//      controls are dimmed and ignore clicks, live ones are not; the Zoom menu works.
-//   6. Heavy random automation and random MIDI stays finite and bounded.
+//      controls are dimmed and ignore clicks, live ones are not (Rhythm is live since milestone 2); the Zoom menu works.
+//   6. Heavy random automation (every control, the rhythm's too) and random MIDI stays finite and bounded.
+//   6b. The rhythm through the plugin: Start / stop, Sync start from a chord key, the host's tempo and position (a test host),
+//      the Standalone's own tempo.
 //   7. CPU of the plugin layer (information).
 //   8. The panel's fixed artwork is stored as a picture, and the 30-times-a-second update is much lighter than a full redraw.
 //
@@ -129,6 +132,21 @@ struct Runner
     }
 };
 
+// A host that gives a tempo, a position and a play state (like Logic).
+struct TestPlayHead : juce::AudioPlayHead
+{
+    double bpm = 120.0, ppq = 0.0;
+    bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo i;
+        i.setBpm (bpm);
+        i.setPpqPosition (ppq);
+        i.setIsPlaying (playing);
+        return i;
+    }
+};
+
 static Runner::Ev noteOn (int sample, int note, float vel = 0.8f) { return { sample, juce::MidiMessage::noteOn (1, note, vel) }; }
 static Runner::Ev noteOff (int sample, int note) { return { sample, juce::MidiMessage::noteOff (1, note) }; }
 
@@ -192,14 +210,14 @@ static void testControlList (HarmoniqhordAudioProcessor& proc, const juce::File&
 
 // ------------------------------------------------------------------------------------------------ 2. saved projects
 
-static void compareAll (HarmoniqhordAudioProcessor& a, HarmoniqhordAudioProcessor& b, const char* what, bool skipInstantOff)
+static void compareAll (HarmoniqhordAudioProcessor& a, HarmoniqhordAudioProcessor& b, const char* what, bool skipMomentary)
 {
     auto pa = allParams (a), pb = allParams (b);
     CHECK (pa.size() == pb.size(), "%s: control count", what);
     int different = 0;
     for (size_t i = 0; i < pa.size() && i < pb.size(); ++i)
     {
-        if (skipInstantOff && pa[i]->paramID == HqhParams::instantOff) continue;
+        if (skipMomentary && (pa[i]->paramID == HqhParams::instantOff || pa[i]->paramID == HqhParams::rhythmRun)) continue;
         if (std::fabs (realValue (pa[i]) - realValue (pb[i])) > 1.0e-5f)
         {
             ++different;
@@ -223,14 +241,32 @@ static void testSavedProjects (const juce::File& goldenDir)
         compareAll (a, b, "project saved by this version", true);
         CHECK (b.getZoom() == 4, "zoom saved with the project (%d)", b.getZoom());
         CHECK (realValue (param (b, HqhParams::instantOff)) < 0.5f, "Instant off is not restored from a project");
+        CHECK (realValue (param (b, HqhParams::rhythmRun)) < 0.5f, "Start / stop is not restored from a project (the drums never start by themselves)");
         if (auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize()))
         {
-            CHECK (xml->hasTagName ("Parameters") && xml->getNumChildElements() == HqhParams::kNumControls - 1,
-                   "state layout: %d entries (35 saved, Instant off not)", xml->getNumChildElements());
-            bool found = false;
-            forEachXmlChildElement (*xml, e) if (e->getStringAttribute ("id") == HqhParams::instantOff) found = true;
+            CHECK (xml->hasTagName ("Parameters") && xml->getNumChildElements() == HqhParams::kNumControls - 2,
+                   "state layout: %d entries (34 saved; Instant off and Start / stop not)", xml->getNumChildElements());
+            bool found = false, foundRun = false;
+            forEachXmlChildElement (*xml, e)
+            {
+                if (e->getStringAttribute ("id") == HqhParams::instantOff) found = true;
+                if (e->getStringAttribute ("id") == HqhParams::rhythmRun) foundRun = true;
+            }
             CHECK (! found, "Instant off is absent from the saved state");
+            CHECK (! foundRun, "Start / stop is absent from the saved state");
         }
+    }
+    // an older project that has Start / stop on does not start the drums when it opens
+    {
+        HarmoniqhordAudioProcessor a;
+        auto xml = std::make_unique<juce::XmlElement> ("Parameters");
+        auto* e = xml->createNewChildElement ("PARAM");
+        e->setAttribute ("id", HqhParams::rhythmRun);
+        e->setAttribute ("value", 1.0);
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (*xml, block);
+        a.setStateInformation (block.getData(), (int) block.getSize());
+        CHECK (realValue (param (a, HqhParams::rhythmRun)) < 0.5f, "a stored Start / stop = on is ignored when a project opens");
     }
     // a chord played from MIDI keys is what gets saved
     {
@@ -522,15 +558,11 @@ static void testPanel()
         const bool live = k.dim == 0;
         CHECK (c != nullptr && c->isEnabled() == live && (c->getAlpha() > 0.99f) == live, "%s is %s", k.id, live ? "live" : "dimmed");
     }
-    for (const char* id : { "mode", "chordHold", "heldNote", "chordNotes", "quality", "Instant off" })
+    for (const char* id : { "mode", "chordHold", "heldNote", "chordNotes", "quality", "Instant off",
+                            "rhythm84", "rhythmRun", "syncStart", "autoBass", "tempoSync" })
     {
         auto* c = findById (panel, id);
         CHECK (c != nullptr && c->isEnabled() && c->getAlpha() > 0.99f, "%s is live", id);
-    }
-    for (const char* id : { "rhythm84", "rhythmRun", "syncStart", "autoBass", "tempoSync" })
-    {
-        auto* c = findById (panel, id);
-        CHECK (c != nullptr && ! c->isEnabled() && c->getAlpha() < 0.6f, "%s is dimmed (arrives in M2)", id);
     }
     // Mode: "27 chord" does not exist yet: clicking it does nothing
     if (auto* mode = dynamic_cast<HqhSegments*> (findById (panel, "mode")))
@@ -539,12 +571,24 @@ static void testPanel()
         CHECK (realValue (param (proc, HqhParams::mode)) == 0.0f, "27 chord (M3) ignores clicks");
         mode->choose (0);
     }
-    // dimmed rhythm cells ignore clicks too
+    // the rhythm buttons and switches work (milestone 2): a click changes the control
     if (auto* r = dynamic_cast<HqhSegments*> (findById (panel, "rhythm84")))
     {
         r->choose (3);
-        CHECK (realValue (param (proc, HqhParams::rhythm84)) == 0.0f, "rhythm buttons ignore clicks until M2");
+        CHECK (realValue (param (proc, HqhParams::rhythm84)) == 3.0f, "a click on a rhythm button chooses it (%g)", realValue (param (proc, HqhParams::rhythm84)));
+        r->choose (9);
+        CHECK (realValue (param (proc, HqhParams::rhythm84)) == 9.0f, "the tenth rhythm button works");
+        r->choose (0);
     }
+    for (const char* id : { "rhythmRun", "syncStart", "autoBass", "tempoSync" })
+        if (auto* s = dynamic_cast<HqhSegments*> (findById (panel, id)))
+        {
+            const float before = realValue (param (proc, id));
+            s->choose (0);
+            CHECK (realValue (param (proc, id)) != before, "a click on %s switches it", id);
+            s->choose (0);
+            CHECK (realValue (param (proc, id)) == before, "and back");
+        }
     CHECK (panel.getBackdrop().getCachedComponentImage() != nullptr, "the panel's fixed artwork is stored as a picture");
 
     // no two controls overlap
@@ -665,6 +709,106 @@ static void testAutomation()
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------ 6b. the rhythm through the plugin
+
+static void testRhythmPlugin()
+{
+    // Start / stop: drums sound, then it stops and goes exactly silent
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::rhythmVolume), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        r.run (2.0);
+        CHECK (r.peak (0.0, 2.0) > 0.1 && r.proc.getEngine().rhythmState().running(), "Start: drums sound (peak %.3f)", r.peak (0.0, 2.0));
+        setReal (param (r.proc, HqhParams::rhythmRun), 0.0f);
+        r.run (4.0);
+        CHECK (! r.proc.getEngine().rhythmState().running() && r.peak (5.5, 6.0) < 1.0e-6, "Stop: the rhythm ends and the sound dies away (%.8f)", r.peak (5.5, 6.0));
+        double mx;
+        CHECK (r.finite (mx) && mx <= 1.0, "rhythm output is bounded (%.3f)", mx);
+        CHECK (! r.stereoMismatch, "the rhythm is on both channels alike");
+    }
+    // the Standalone (no host): the Tempo knob is the tempo
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        setReal (param (r.proc, HqhParams::tempo), 93.0f);
+        r.run (0.2);
+        CHECK (std::fabs (r.proc.getEngine().rhythmState().bpm() - 93.0) < 1.0e-9 && r.proc.getHostBpm() == 0.0f && ! r.proc.getEngine().rhythmState().locked(),
+              "no host: the Tempo knob sets the tempo (%.1f), free running", r.proc.getEngine().rhythmState().bpm());
+    }
+    // Sync start: waits, then a chord root key (MIDI) starts it
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::syncStart), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        r.run (1.0);
+        CHECK (r.proc.getEngine().rhythmState().waiting() && ! r.proc.getEngine().rhythmState().running() && r.peak (0.0, 1.0) == 0.0, "Sync start: waiting and silent");
+        r.run (0.5, { noteOn (100, 36 + 7) });
+        CHECK (r.proc.getEngine().rhythmState().running() && r.proc.getEngine().rhythmState().stats().stepsFired > 0, "a chord key starts the rhythm");
+        // the panel's chord buttons start it too
+        Runner q (48000.0);
+        setReal (param (q.proc, HqhParams::syncStart), 1.0f);
+        setReal (param (q.proc, HqhParams::rhythmRun), 1.0f);
+        q.run (0.2);
+        q.proc.guiChordDown (7, hqh::RowMajor);
+        q.run (0.2);
+        q.proc.guiChordUp();
+        CHECK (q.proc.getEngine().rhythmState().running(), "a chord button starts it too");
+    }
+    // Auto bass follows the chord: the bass notes the engine plays
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::autoBass), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        r.run (0.05, { noteOn (0, 36 + 9), noteOn (0, 50) });          // A minor
+        r.run (1.0);
+        CHECK (r.proc.getEngine().rhythmState().stats().bassNotes > 3 && r.proc.getEngine().rhythmState().stats().lastBassMidi % 12 == 9 ||
+               r.proc.getEngine().rhythmState().stats().lastBassMidi % 12 == 4, "Auto bass plays A (or its fifth E) over A minor (MIDI %d)", r.proc.getEngine().rhythmState().stats().lastBassMidi);
+    }
+    // The host: its tempo, its position, its play state
+    {
+        Runner r (48000.0);
+        TestPlayHead head;
+        head.bpm = 150.0; head.playing = true; head.ppq = 4.0;
+        r.proc.setPlayHead (&head);
+        setReal (param (r.proc, HqhParams::tempo), 60.0f);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        r.run (2.0, {}, 512, [&] (long done) { head.ppq = 4.0 + (double) done / 48000.0 * head.bpm / 60.0; });
+        const auto& rh = r.proc.getEngine().rhythmState();
+        CHECK (std::fabs (rh.bpm() - 150.0) < 1.0e-9 && r.proc.getHostBpm() == 150.0f, "Follow host tempo: the rhythm runs at the host's 150 bpm (%.1f), not the knob's 60", rh.bpm());
+        CHECK (rh.locked(), "and is locked to the host's position while the host plays");
+        const double hostEnd = (4.0 + 2.0 * 150.0 / 60.0) * 4.0;                 // in sixteenths
+        double d = std::fmod (hostEnd, (double) hqh::kPatterns84[0].steps) - rh.position();
+        if (d > 8.0) d -= 16.0;
+        if (d < -8.0) d += 16.0;
+        CHECK (std::fabs (d) < 0.05, "the pattern is where the host's beat is (off by %.3f of a step)", d);
+        // the host stops: still the host's tempo, but free running
+        head.playing = false;
+        r.run (0.3);
+        CHECK (std::fabs (rh.bpm() - 150.0) < 1.0e-9 && ! rh.locked(), "host stopped: host tempo, no lock");
+        // Follow host tempo off: the knob again
+        setReal (param (r.proc, HqhParams::tempoSync), 0.0f);
+        r.run (0.3);
+        CHECK (std::fabs (rh.bpm() - 60.0) < 1.0e-9, "Follow host tempo off: the Tempo knob's %.0f bpm", rh.bpm());
+    }
+    // automation of the tempo while the rhythm runs: no click, no stuck notes
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::autoBass), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythmVolume), 0.8f);
+        std::mt19937 g (9);
+        r.run (6.0, { noteOn (0, 36 + 5) }, 64, [&] (long done)
+        {
+            setReal (param (r.proc, HqhParams::tempo), 40.0f + (float) ((done / 64) % 200));
+            if ((done / 64) % 97 == 0) setReal (param (r.proc, HqhParams::rhythm84), (float) std::uniform_int_distribution<int> (0, 9) (g));
+        });
+        double mx;
+        CHECK (r.finite (mx) && mx <= 1.0 && r.peak (1.0, 6.0) > 0.05, "fast tempo and rhythm changes: finite, bounded (%.3f)", mx);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ 7. CPU
 
 static void testCpu()
@@ -681,6 +825,21 @@ static void testCpu()
         r.run (20.0, ev);
         const double pct = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() / 20.0 * 100.0;
         std::printf ("plugin cpu, 13 bars + organ, quality %s, 48 kHz, 512 block: %.2f%% of one core\n", q ? "High 4x" : "Normal 2x", pct);
+    }
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::sustain), 1.0f);
+        setReal (param (r.proc, HqhParams::autoBass), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythmRun), 1.0f);
+        setReal (param (r.proc, HqhParams::tempo), 200.0f);
+        setReal (param (r.proc, HqhParams::rhythm84), 1.0f);
+        std::vector<Runner::Ev> ev;
+        for (int k = 0; k < 13; ++k) ev.push_back (noteOn (k * 10, 60 + k));
+        ev.push_back (noteOn (0, 36 + 4));
+        const auto t0 = std::chrono::steady_clock::now();
+        r.run (20.0, ev);
+        const double pct = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() / 20.0 * 100.0;
+        std::printf ("plugin cpu, 13 bars + organ + rhythm (16th hats) + bass, Normal 2x, 48 kHz: %.2f%% of one core\n", pct);
     }
 }
 
@@ -801,6 +960,7 @@ int main (int argc, char** argv)
     testPanel();
     testDrawingCost();
     testAutomation();
+    testRhythmPlugin();
     testCpu();
 
     std::printf ("plugin checks: %d checks, %d failed\n", checks, failures);

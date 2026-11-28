@@ -15,6 +15,10 @@
 //   9. Every sample rate of Logic gives a finite, bounded sound.
 //  10. CPU speed (reported).
 //  11. Frozen ids: the control id list equals check/golden/params-1.txt.
+//  12. Plate loudness (milestone 2): the four resistor groups set each bar's level (about 10 dB end to end), decay stays equal.
+//  13. Rhythm (milestone 2): the ten patterns as data, the step clock (tempo, shuffle, pattern changes, start and stop), the lock
+//      to a host's position (alignment, loop jumps, host stop), Sync start, the auto bass, the organ stabs, and the sound that
+//      comes out (finite, bounded, silent after stop, Instant off, volumes).
 
 #include "harmoniqhord/Chords.h"
 #include "harmoniqhord/Engine.h"
@@ -450,6 +454,7 @@ static Params randomParams (std::mt19937& g)
     p.sustain = u (0, 1); p.chordVolume = u (0, 1); p.velocity = u (0, 1); p.decayTilt = u (-1, 1);
     p.smear = u (0, 1); p.vibratoRate = u (1, 10); p.vibratoDepth = u (0, 1); p.brightness = u (0, 1);
     p.heldNote = i (0, 1); p.plateOctave = i (-2, 2); p.chordNotes = i (0, 1); p.quality = i (0, 1);
+    p.rhythmVolume = u (0, 1); p.bassVolume = u (0, 1);
     return p;
 }
 
@@ -472,8 +477,13 @@ static void testFuzz()
             for (int k = 0, m = std::uniform_int_distribution<int> (0, 3) (g); k < m; ++k)
             {
                 ++events;
-                switch (std::uniform_int_distribution<int> (0, 6) (g))
+                switch (std::uniform_int_distribution<int> (0, 9) (g))
                 {
+                    case 7: { RhythmSettings s; s.pattern = std::uniform_int_distribution<int> (0, 12) (g) - 1; s.run = std::uniform_int_distribution<int> (0, 2) (g) != 0;
+                              s.syncStart = std::uniform_int_distribution<int> (0, 3) (g) == 0; s.autoBass = std::uniform_int_distribution<int> (0, 1) (g) != 0;
+                              s.bpm = std::uniform_real_distribution<double> (10.0, 500.0) (g); r.e.setRhythm (s); break; }
+                    case 8: r.e.setHostTransport (std::uniform_int_distribution<int> (0, 1) (g) != 0, std::uniform_real_distribution<double> (-50.0, 5000.0) (g)); break;
+                    case 9: r.e.chordPressed(); break;
                     case 0: case 1: r.e.gateOn (std::uniform_int_distribution<int> (0, 12) (g), std::uniform_real_distribution<float> (0, 1) (g)); break;
                     case 2: r.e.gateOff (std::uniform_int_distribution<int> (0, 12) (g)); break;
                     case 3: r.e.setChord (std::uniform_int_distribution<int> (0, 11) (g), std::uniform_int_distribution<int> (0, 7) (g)); break;
@@ -767,6 +777,437 @@ static void testFrozenIds()
     std::printf ("control ids: %d of %d identical to check/golden/params-1.txt\n", same, kNumParams);
 }
 
+
+// ------------------------------------------------------------------------------------------------ 12. plate loudness
+
+static void testPlateLevels()
+{
+    float gain[kNumGates];
+    gateGains (gain);
+    // the table: 1/R, groups of 4, 3, 3, 3
+    const double kOhm[4] = { 33.0, 24.0, 18.0, 10.0 };
+    const int groupOf[13] = { 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3 };
+    for (int k = 0; k < kNumGates; ++k)
+    {
+        CHECK (levelGroup (k) == groupOf[k], "bar %d is in resistor group %d", k + 1, groupOf[k]);
+        CHECK (std::fabs (gain[k] / gain[12] - 10.0 / kOhm[groupOf[k]]) < 1.0e-5, "bar %d gain is 10K / %.0fK of the top bar", k + 1, kOhm[groupOf[k]]);
+    }
+    double meanPower = 0.0;
+    for (float g : gain) meanPower += (double) g * g;
+    CHECK (std::fabs (meanPower / kNumGates - 1.0) < 1.0e-5, "mean power of the 13 bars stays one (%.5f)", meanPower / kNumGates);
+    const double endToEnd = 20.0 * std::log10 ((double) gain[12] / gain[0]);
+    CHECK (endToEnd > 9.5 && endToEnd < 11.0, "lowest to highest bar: %.2f dB", endToEnd);
+
+    // Measured from the engine's own output: each bar alone, same strike, same everything else
+    double rmsOf[13];
+    for (int k = 0; k < kNumGates; ++k)
+    {
+        Rig r;
+        r.set (cleanVoice());
+        r.e.gateOn (k, 1.0f);
+        const auto y = r.run (0.4);
+        rmsOf[k] = rms (y, (size_t) (0.1 * 48000), y.size());
+    }
+    double worst = 0.0;
+    for (int k = 0; k < kNumGates; ++k)
+    {
+        const double got = 20.0 * std::log10 (rmsOf[k] / rmsOf[12]), want = 20.0 * std::log10 ((double) gain[k] / gain[12]);
+        worst = std::max (worst, std::fabs (got - want));
+        CHECK (std::fabs (got - want) < 0.8, "bar %d: %.2f dB from the top bar, wanted %.2f dB", k + 1, got, want);
+    }
+    const double measuredEnds = 20.0 * std::log10 (rmsOf[12] / rmsOf[0]);
+    CHECK (measuredEnds > 9.0 && measuredEnds < 11.5, "measured lowest to highest bar: %.2f dB", measuredEnds);
+    std::printf("plate levels: bars 1 to 13 measured %.2f dB end to end (the resistor table says %.2f), worst bar off by %.2f dB\n", measuredEnds, endToEnd, worst);
+
+    // Decay stays equal across the bars (Decay tilt 0): one bar from every resistor group
+    {
+        Params p; p.sustain = 0.4f; p.decayTilt = 0.0f;
+        const double a = measureTau (p, 0), b = measureTau (p, 5), c = measureTau (p, 8), d = measureTau (p, 12);
+        const double lo = std::min (std::min (a, b), std::min (c, d)), hi = std::max (std::max (a, b), std::max (c, d));
+        CHECK (hi / lo < 1.06, "decay time constant is the same in every resistor group (%.3f %.3f %.3f %.3f s)", a, b, c, d);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ 13. rhythm
+
+struct Fire { long sample; int step; };
+
+// Runs a bare Rhythm for `samples`, calling `hook` at the start of every `block` samples; records every step that fires.
+static std::vector<Fire> runClock (Rhythm& r, long samples, long& t, const std::function<void (long)>& hook = {}, int block = 256)
+{
+    std::vector<Fire> v;
+    long last = r.stats().stepsFired;
+    for (long i = 0; i < samples; ++i, ++t)
+    {
+        if (hook && i % block == 0) hook (t);
+        float d, b;
+        r.tick (d, b);
+        if (r.stats().stepsFired != last)
+        {
+            v.push_back ({ t, r.stats().lastStep });
+            last = r.stats().stepsFired;
+        }
+    }
+    return v;
+}
+
+static Rhythm makeRhythm (double fs = 48000.0)
+{
+    Rhythm r;
+    r.prepare (fs);
+    r.setChord (0, RowMajor, true);
+    return r;
+}
+
+static RhythmSettings rs (int pattern, double bpm, bool run = true, bool sync = false, bool bass = false)
+{
+    RhythmSettings s;
+    s.pattern = pattern; s.bpm = bpm; s.run = run; s.syncStart = sync; s.autoBass = bass;
+    return s;
+}
+
+static void testRhythm()
+{
+    const double fs = 48000.0;
+
+    // ---- the patterns as data
+    {
+        std::ifstream f (std::string (HQH_GOLDEN_DIR) + "/layout-0.1.0.txt");
+        std::string line, names;
+        while (std::getline (f, line))
+            if (line.find (" rhythm84 ") != std::string::npos)
+            {
+                const auto k = line.find ("choices ");
+                if (k != std::string::npos) names = line.substr (k + 8);
+                while (! names.empty() && (names.back() == '\r' || names.back() == ' ')) names.pop_back();
+            }
+        std::string have;
+        int badRows = 0, badChars = 0;
+        for (int i = 0; i < kNumRhythms84; ++i)
+        {
+            const PatternDef& d = kPatterns84[i];
+            have += (i ? ";" : "") + std::string (d.name);
+            const char* rows[7] = { d.bd, d.sd, d.hh, d.cl, d.cy, d.bass, d.chord };
+            for (int r = 0; r < 7; ++r)
+            {
+                if ((int) std::string (rows[r]).size() != d.steps) { ++badRows; std::printf ("  %s row %d has %d characters, %d steps\n", d.name, r, (int) std::string (rows[r]).size(), d.steps); }
+                for (const char* c = rows[r]; *c; ++c)
+                {
+                    const bool drum = r < 5, bassRow = r == 5;
+                    const bool ok = *c == '.' || (drum && (*c == 'o' || *c == 'x' || *c == 'X')) || (bassRow && std::string ("RTFSO").find (*c) != std::string::npos) || (! drum && ! bassRow && *c == 'x');
+                    if (! ok) ++badChars;
+                }
+            }
+            CHECK (d.steps == 8 || d.steps == 12 || d.steps == 16, "%s: %d steps", d.name, d.steps);
+            CHECK (d.stabSteps >= 1 && d.bassSteps >= 1 && d.shuffle >= 0.0f && d.shuffle <= 1.0f, "%s: lengths and shuffle in range", d.name);
+        }
+        CHECK (badRows == 0 && badChars == 0, "every pattern row has one valid character per step (%d wrong lengths, %d wrong characters)", badRows, badChars);
+        CHECK (names == have, "pattern names match the frozen Rhythm control: \"%s\" against \"%s\"", have.c_str(), names.c_str());
+        CHECK (std::string (kPatterns84[9].name) == "Waltz" && kPatterns84[9].steps == 12 && std::string (kPatterns84[5].name) == "March" && kPatterns84[5].steps == 8, "Waltz is 3/4 and March is 2/4");
+    }
+
+    // ---- the clock, free running
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setSettings (rs (0, 120.0));
+        const auto v = runClock (r, (long) (4.0 * fs), t);
+        CHECK (v.size() >= 31 && v.size() <= 33, "4 s at 120 bpm: %d steps (8 a second)", (int) v.size());
+        CHECK (! v.empty() && v[0].step == 0 && v[0].sample <= 2, "starts on step 0 at once (sample %ld)", v.empty() ? -1 : v[0].sample);
+        int wrong = 0, wrongStep = 0;
+        for (size_t i = 1; i < v.size(); ++i)
+        {
+            if (std::labs (v[i].sample - v[i - 1].sample - 6000) > 2) ++wrong;
+            if (v[i].step != (v[i - 1].step + 1) % 16) ++wrongStep;
+        }
+        CHECK (wrong == 0 && wrongStep == 0, "steps 6000 samples apart (a sixteenth at 120 bpm), in order (%d off, %d out of order)", wrong, wrongStep);
+        // a tempo change: 90 bpm = 8000 samples a step
+        r.setSettings (rs (0, 90.0));
+        const auto w = runClock (r, (long) (3.0 * fs), t);
+        int off = 0;
+        for (size_t i = 1; i < w.size(); ++i) if (std::labs (w[i].sample - w[i - 1].sample - 8000) > 2) ++off;
+        CHECK (w.size() >= 17 && off == 0, "90 bpm: steps 8000 samples apart (%d steps, %d off)", (int) w.size(), off);
+        // a tempo change takes effect in the middle of a step without a repeat or a skip
+        int skipped = 0;
+        for (size_t i = 1; i < w.size(); ++i) if (w[i].step != (w[i - 1].step + 1) % 16) ++skipped;
+        CHECK (skipped == 0, "no step repeated or skipped (%d)", skipped);
+    }
+    // bar lengths: 4/4 has 16 steps, Waltz 12, March 8
+    for (int pat : { 0, 9, 5 })
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setSettings (rs (pat, 150.0));
+        const auto v = runClock (r, (long) (5.0 * fs), t);
+        int maxStep = 0;
+        for (const auto& f : v) maxStep = std::max (maxStep, f.step);
+        CHECK (maxStep == kPatterns84[pat].steps - 1, "%s: steps run 0 to %d (saw %d)", kPatterns84[pat].name, kPatterns84[pat].steps - 1, maxStep);
+    }
+    // shuffle: Swing at 120 bpm: the "and" (step 2) comes two thirds of a step late
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setSettings (rs (8, 120.0));
+        const auto v = runClock (r, (long) (2.0 * fs), t);
+        long at[16] = {}; bool seen[16] = {};
+        for (const auto& f : v) if (! seen[f.step]) { seen[f.step] = true; at[f.step] = f.sample; }
+        CHECK (seen[1] && seen[2] && seen[3] && std::labs ((at[2] - at[1]) - 10000) < 4 && std::labs ((at[3] - at[2]) - 2000) < 4,
+               "Swing: step 2 is late (%ld samples after step 1, %ld before step 3; wanted 10000 and 2000)", at[2] - at[1], at[3] - at[2]);
+        CHECK (std::labs ((at[4] - at[0]) - 24000) < 4, "and the beat itself does not move (%ld)", at[4] - at[0]);
+    }
+    // a pattern change while running keeps going: no storm, no stop
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setSettings (rs (0, 120.0));
+        runClock (r, (long) (0.77 * fs), t);
+        r.setSettings (rs (9, 120.0));
+        const auto v = runClock (r, (long) (2.0 * fs), t);
+        int maxStep = 0;
+        for (const auto& f : v) maxStep = std::max (maxStep, f.step);
+        CHECK (v.size() >= 15 && v.size() <= 17 && maxStep <= 11, "Rock 1 to Waltz while running: %d steps in 2 s, highest step %d", (int) v.size(), maxStep);
+    }
+    // start, stop, start again from step 0
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setSettings (rs (0, 120.0));
+        runClock (r, 20000, t);
+        r.setSettings (rs (0, 120.0, false));
+        const auto still = runClock (r, 48000, t);
+        CHECK (still.empty() && ! r.running(), "stopped: no more steps (%d)", (int) still.size());
+        r.setSettings (rs (0, 120.0));
+        const auto again = runClock (r, 20000, t);
+        CHECK (! again.empty() && again[0].step == 0, "started again: from step 0");
+    }
+
+    // ---- Sync start: waits for a chord, then starts at once
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setSettings (rs (0, 120.0, true, true));
+        const auto quiet = runClock (r, 48000, t);
+        CHECK (quiet.empty() && r.waiting() && ! r.running(), "Sync start: waiting, nothing plays (%d steps)", (int) quiet.size());
+        r.chordPressed();
+        const long t0 = t;
+        const auto go = runClock (r, 12000, t);
+        CHECK (r.running() && ! go.empty() && go[0].step == 0 && go[0].sample - t0 <= 2, "a chord press starts it on step 0 at once");
+        // pressing chords while running changes nothing
+        const long before = r.stats().stepsFired;
+        r.chordPressed();
+        runClock (r, 6000, t);
+        CHECK (r.stats().stepsFired - before <= 2, "chord presses while running do not restart it");
+        // switching Sync start off while waiting starts it
+        Rhythm q = makeRhythm();
+        q.setSettings (rs (0, 120.0, true, true));
+        runClock (q, 1000, t);
+        q.setSettings (rs (0, 120.0, true, false));
+        CHECK (q.running() && ! q.waiting(), "Sync start switched off while waiting: it starts");
+        // Stop while waiting cancels
+        Rhythm w = makeRhythm();
+        w.setSettings (rs (0, 120.0, true, true));
+        w.setSettings (rs (0, 120.0, false, true));
+        w.chordPressed();
+        CHECK (! w.running() && ! w.waiting(), "stopped while waiting: a chord does not start it");
+    }
+
+    // ---- locked to the host's position
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        auto hostAt = [&] (long s) { return 5.5 + (double) s / 6000.0; };
+        r.setHost (true, hostAt (0));
+        r.setSettings (rs (0, 120.0));
+        const auto v = runClock (r, (long) (6.0 * fs), t, [&] (long s) { r.setHost (true, hostAt (s)); });
+        CHECK (! v.empty() && v[0].step == 6 && std::labs (v[0].sample - 3000) <= 3, "host at step 5.5: the first hit is step 6, half a step later (step %d at sample %ld)", v.empty() ? -1 : v[0].step, v.empty() ? -1L : v[0].sample);
+        double worst = 0.0; int wrongStep = 0;
+        for (const auto& f : v)
+        {
+            const double h = hostAt (f.sample);
+            worst = std::max (worst, std::fabs (h - std::round (h)));
+            if (((int) std::lround (h)) % 16 != f.step) ++wrongStep;
+        }
+        CHECK (worst < 0.02 && wrongStep == 0, "every hit lands on the host's grid and carries the host's step number (worst %.4f of a step, %d wrong)", worst, wrongStep);
+        CHECK (r.locked(), "locked while the host plays");
+    }
+    // the host loops back (a jump), then stops
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        double base = 37.0, jumpAt = 30000;
+        auto hostAt = [&] (long s) { return s < jumpAt ? base + (double) s / 6000.0 : 48.0 + (double) (s - jumpAt) / 6000.0 + 0.0; };
+        r.setHost (true, hostAt (0));
+        r.setSettings (rs (0, 120.0));
+        // the hook reports the host at block starts; the jump lands on the first block start after 30000
+        std::vector<Fire> v;
+        {
+            long last = r.stats().stepsFired;
+            long jumpBlockStart = -1;
+            for (long i = 0; i < 90000; ++i, ++t)
+            {
+                if (i % 256 == 0)
+                {
+                    const bool jumped = t >= (long) jumpAt;
+                    if (jumped && jumpBlockStart < 0) jumpBlockStart = t;
+                    const double h = jumped ? 48.0 + (double) (t - jumpBlockStart) / 6000.0 : hostAt (t);
+                    r.setHost (true, h);
+                }
+                float d, b;
+                r.tick (d, b);
+                if (r.stats().stepsFired != last) { v.push_back ({ t, r.stats().lastStep }); last = r.stats().stepsFired; }
+            }
+            // after the jump the host is at step 48 = 0 (mod 16): the first hit there is step 0, at the very start of that block
+            bool found = false;
+            for (const auto& f : v) if (f.sample >= jumpBlockStart) { found = (f.step == 0 && f.sample - jumpBlockStart <= 2); break; }
+            CHECK (jumpBlockStart > 0 && found, "the host jumps: the rhythm goes with it, step 0 at once");
+            double worst = 0.0; int wrongStep = 0;
+            for (const auto& f : v)
+            {
+                if (f.sample < jumpBlockStart) continue;
+                const double h = 48.0 + (double) (f.sample - jumpBlockStart) / 6000.0;
+                worst = std::max (worst, std::fabs (h - std::round (h)));
+                if (((int) std::lround (h)) % 16 != f.step) ++wrongStep;
+            }
+            CHECK (worst < 0.02 && wrongStep == 0, "after the jump the grid is the host's again (%.4f, %d wrong)", worst, wrongStep);
+        }
+        // the host stops: the rhythm goes on by itself, in order, at its own tempo
+        r.setHost (false, 0.0);
+        const long lastBefore = r.stats().stepsFired;
+        const int lastStep = r.stats().lastStep;
+        const auto free = runClock (r, 40000, t);
+        CHECK (! r.locked() && free.size() >= 6 && free[0].step == (lastStep + 1) % 16 + 0 * lastBefore, "host stopped: it runs on free (first step %d after %d)", free.empty() ? -1 : free[0].step, lastStep);
+    }
+    // not locked: a Sync start from step 0 even with the host's position known but not locked
+    {
+        Rhythm r = makeRhythm();
+        long t = 0;
+        r.setHost (false, 12.5);
+        r.setSettings (rs (0, 120.0));
+        const auto v = runClock (r, 12000, t);
+        CHECK (! v.empty() && v[0].step == 0, "no host lock: it starts from step 0");
+    }
+
+    // ---- the auto bass follows the chord
+    {
+        std::vector<int> notes;
+        auto collect = [&] (int pat, int root, int rows, bool bass, bool active) {
+            Rhythm r = makeRhythm();
+            r.setChord (root, rows, active);
+            r.setSettings (rs (pat, 120.0, true, false, bass));
+            long last = 0; notes.clear(); long t = 0;
+            for (long i = 0; i < (long) (2.2 * fs); ++i, ++t)
+            {
+                float d, b; r.tick (d, b);
+                if (r.stats().bassNotes != last) { notes.push_back (r.stats().lastBassMidi); last = r.stats().bassNotes; }
+            }
+            return notes;
+        };
+        auto n = collect (0, 0, RowMajor, true, true);
+        const std::vector<int> rock1 = { 36, 36, 43, 36, 36, 36, 43, 36 };      // R R F R R R F R
+        CHECK (n.size() >= 8 && std::equal (rock1.begin(), rock1.end(), n.begin()), "Rock 1 over C major: root, root, fifth ... (%d notes)", (int) n.size());
+        n = collect (7, 9, RowMinor, true, true);
+        const std::vector<int> blues = { 45, 48, 52, 54, 57, 54, 52, 48 };      // A minor: R T F S O S F T, the third is the minor third
+        CHECK (n.size() >= 8 && std::equal (blues.begin(), blues.end(), n.begin()), "Blues over A minor walks root, minor third, fifth, sixth, octave");
+        n = collect (7, 0, RowMajor, true, true);
+        CHECK (n.size() >= 2 && n[1] == 40, "the same walk over C major has the major third (%d)", n.size() > 1 ? n[1] : -1);
+        CHECK (Rhythm::bassOffset ('F', RowMajor | RowMinor) == 6 && Rhythm::bassOffset ('F', RowMajor | RowMinor | RowSeventh) == 8 && Rhythm::bassOffset ('T', RowMajor | RowMinor) == 3,
+              "the fifth of a diminished chord is 6 semitones, of an augmented chord 8");
+        CHECK (collect (0, 0, RowMajor, false, true).empty(), "Auto bass off: no bass notes");
+        CHECK (collect (0, 0, RowMajor, true, false).empty(), "no chord active (Chord hold off, nothing held): no bass notes");
+        n = collect (0, 2, RowMajor, true, true);
+        CHECK (! n.empty() && n[0] == 38, "bass follows the chord root (D = MIDI 38, got %d)", n.empty() ? -1 : n[0]);
+    }
+
+    // ---- organ stabs: open about 45% of the time in Rock 1 (4 stabs of 1.8 steps in 16)
+    {
+        Rhythm r = makeRhythm();
+        r.setSettings (rs (0, 120.0));
+        long open = 0, total = 0;
+        for (long i = 0; i < 4 * 96000; ++i)
+        {
+            float d, b; r.tick (d, b);
+            if (i >= 96000) { ++total; if (r.stabOpen()) ++open; }
+        }
+        const double frac = (double) open / (double) total;
+        CHECK (std::fabs (frac - 0.45) < 0.03, "organ stabs open %.1f%% of the bar (Rock 1: 45%%)", frac * 100.0);
+        r.setSettings (rs (0, 120.0, false));
+        float d, b; r.tick (d, b);
+        CHECK (! r.stabOpen(), "stopped: no stabs");
+    }
+
+    // ---- the sound that comes out of the engine
+    {
+        // every pattern: finite, bounded, audible, with the bass and the organ stabs
+        for (int pat = 0; pat < kNumRhythms84; ++pat)
+        {
+            Rig r;
+            Params p; p.chordVolume = 0.7f; p.rhythmVolume = 1.0f; p.bassVolume = 1.0f;
+            r.set (p);
+            r.e.setChord (7, RowMinor | RowSeventh);
+            r.e.setChordState (true, true);
+            r.e.setRhythm (rs (pat, 140.0, true, false, true));
+            const auto y = r.run (4.0);
+            CHECK (allFinite (y) && peakAbs (y) <= 0.97 && peakAbs (y) > 0.1 && rms (y, 24000, y.size()) > 0.02, "%s: finite, peak %.3f, rms %.3f", kPatterns84[pat].name, peakAbs (y), rms (y, 24000, y.size()));
+        }
+        // volumes: Rhythm vol 0 = no drums, Bass vol 0 = no bass; the two are separate
+        auto level = [&] (float rv, float bv, bool bass) {
+            Rig r; Params p; p.rhythmVolume = rv; p.bassVolume = bv; r.set (p);
+            r.e.setChord (0, RowMajor); r.e.setChordState (false, true);
+            r.e.setRhythm (rs (0, 120.0, true, false, bass));
+            return peakAbs (r.run (2.0));
+        };
+        CHECK (level (0.0f, 0.0f, true) == 0.0, "both volumes 0: silent");
+        CHECK (level (0.0f, 1.0f, true) > 0.02 && level (0.0f, 1.0f, false) == 0.0, "Rhythm vol 0 leaves only the bass, and Auto bass off silences it");
+        CHECK (level (1.0f, 0.0f, true) > 0.1, "Bass vol 0 leaves the drums");
+        CHECK (level (1.0f, 0.0f, false) > level (0.5f, 0.0f, false) * 1.6, "Rhythm vol 1 is louder than 0.5");
+        // stop: the drums ring out and then it is exactly silent
+        {
+            Rig r; Params p; p.rhythmVolume = 1.0f; p.bassVolume = 1.0f; r.set (p);
+            r.e.setChord (0, RowMajor); r.e.setChordState (false, true);
+            r.e.setRhythm (rs (2, 120.0, true, false, true));
+            r.run (1.5);
+            r.e.setRhythm (rs (2, 120.0, false, false, true));
+            const auto tail = r.run (4.0);
+            CHECK (peakAbs (tail, 0, 24000) > 0.0 && peakAbs (tail, 3 * 48000, tail.size()) < 1.0e-6, "stop: the last hits ring out, then silence (%.8f)", peakAbs (tail, 3 * 48000, tail.size()));
+        }
+        // Instant off silences the drums and the bass; the clock keeps going
+        {
+            Rig r; Params p; p.rhythmVolume = 1.0f; p.bassVolume = 1.0f; r.set (p);
+            r.e.setChord (0, RowMajor); r.e.setChordState (false, true);
+            r.e.setRhythm (rs (3, 90.0, true, false, true));
+            r.run (1.0);
+            r.e.instantOff();
+            const auto y = r.run (0.03);
+            CHECK (peakAbs (y, (size_t) (0.01 * 48000), y.size()) < 0.05, "Instant off fades the rhythm too (%.4f)", peakAbs (y, (size_t) (0.01 * 48000), y.size()));
+            const long before = r.e.rhythmState().stats().stepsFired;
+            r.run (1.0);
+            CHECK (r.e.rhythmState().running() && r.e.rhythmState().stats().stepsFired > before + 5, "and the rhythm's clock keeps running");
+        }
+        // with the rhythm running the organ plays stabs: it is shorter than a held block
+        {
+            auto organLevel = [&] (bool running) {
+                Rig r; Params p; p.voice1 = 0.0f; p.voice2 = 0.0f; p.chordVolume = 1.0f; p.rhythmVolume = 0.0f; p.bassVolume = 0.0f; r.set (p);
+                r.e.setChord (0, RowMajor); r.e.setChordState (true, true);
+                r.e.setRhythm (rs (0, 120.0, running));
+                const auto y = r.run (4.0);
+                double sum = 0.0; for (size_t i = 48000; i < y.size(); ++i) sum += (double) y[i] * y[i];
+                return std::sqrt (sum / (double) (y.size() - 48000));
+            };
+            const double stab = organLevel (true), block = organLevel (false);
+            std::printf ("organ rms: stabs %.4f, held block %.4f\n", stab, block);
+            CHECK (stab > 0.3 * block && stab < 0.85 * block, "organ stabs: %.4f against a held block %.4f", stab, block);
+        }
+        // host lock through the engine
+        {
+            Rig r; r.set (Params());
+            r.e.setHostTransport (true, 3.0);
+            r.e.setRhythm (rs (0, 100.0));
+            r.run (0.1);
+            CHECK (r.e.rhythmState().locked() && std::fabs (r.e.rhythmState().bpm() - 100.0) < 1e-9, "the engine locks to the host and runs at the given tempo");
+        }
+    }
+}
+
 int main()
 {
     testFrozenIds();
@@ -780,6 +1221,8 @@ int main()
     testAliasing();
     testRates();
     testFuzz();
+    testPlateLevels();
+    testRhythm();
     testCpu();
     std::printf ("engine tests: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

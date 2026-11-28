@@ -55,6 +55,9 @@ public:
     juce::AudioProcessorValueTreeState& getValueTreeState() { return apvts; }
     hqh::Params readParams() const;                              // what the engine is given
     const hqh::Engine& getEngine() const { return engine; }
+    // The host's tempo when it gives one (0 when it does not: the Standalone, or a host without a tempo). The panel shows it
+    // on the Tempo knob while "Follow host tempo" is on.
+    float getHostBpm() const { return hostBpmShown.load (std::memory_order_relaxed); }
 
     // ---- the chord (what the plate and the organ follow) -------------------------------------------------------
     struct Chord { int root = 0; int rows = hqh::RowMajor; };
@@ -96,6 +99,9 @@ private:
     std::atomic<float> *pVolume {}, *pTune {}, *pVoice1 {}, *pVoice2 {}, *pSustain {}, *pChordVol {}, *pRoot {}, *pMajor {}, *pMinor {},
                        *pSeventh {}, *pHold {}, *pInstantOff {}, *pHeld {}, *pVelocity {}, *pOctave {}, *pTilt {}, *pSmear {},
                        *pVibRate {}, *pVibDepth {}, *pBright {}, *pChordNotes {}, *pQuality {};
+    std::atomic<float> *pRhythmVol {}, *pTempo {}, *pTempoSync {}, *pRhythm84 {}, *pRun {}, *pSyncStart {}, *pAutoBass {}, *pBassVol {};
+    std::atomic<float> hostBpmShown { 0.0f };
+    void updateRhythm();                              // tempo, the host's position, the rhythm controls: once per block
 
     // audio-thread state
     std::atomic<int> chordPacked { 0 | (hqh::RowMajor << 4) };
