@@ -1,0 +1,312 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+namespace
+{
+    constexpr int kChunk = 2048;
+}
+
+HarmoniqhordAudioProcessor::HarmoniqhordAudioProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "Parameters", HqhParams::createLayout()),
+      mono ((size_t) kChunk, 0.0f)
+{
+    using namespace HqhParams;
+    auto p = [this] (const char* id) { return apvts.getRawParameterValue (id); };
+    pVolume = p (volume); pTune = p (tune); pVoice1 = p (voice1Level); pVoice2 = p (voice2Level); pSustain = p (sustain);
+    pChordVol = p (chordVolume); pRoot = p (chordRoot); pMajor = p (chordMajor); pMinor = p (chordMinor);
+    pSeventh = p (chordSeventh); pHold = p (chordHold); pInstantOff = p (instantOff); pHeld = p (heldNote);
+    pVelocity = p (velocity); pOctave = p (plateOctave); pTilt = p (decayTilt); pSmear = p (plateSmear);
+    pVibRate = p (vibratoRate); pVibDepth = p (vibratoDepth); pBright = p (brightness); pChordNotes = p (chordNotes);
+    pQuality = p (quality);
+    engine.setParams (readParams());
+    engine.prepare (48000.0);
+}
+
+hqh::Params HarmoniqhordAudioProcessor::readParams() const
+{
+    auto f = [] (const std::atomic<float>* a) { return a->load (std::memory_order_relaxed); };
+    auto i = [] (const std::atomic<float>* a) { return juce::roundToInt (a->load (std::memory_order_relaxed)); };
+    hqh::Params P;
+    P.volume = f (pVolume); P.tuneCents = f (pTune); P.voice1 = f (pVoice1); P.voice2 = f (pVoice2);
+    P.sustain = f (pSustain); P.chordVolume = f (pChordVol); P.velocity = f (pVelocity); P.decayTilt = f (pTilt);
+    P.smear = f (pSmear); P.vibratoRate = f (pVibRate); P.vibratoDepth = f (pVibDepth); P.brightness = f (pBright);
+    P.heldNote = i (pHeld); P.plateOctave = i (pOctave); P.chordNotes = i (pChordNotes); P.quality = i (pQuality);
+    return P;
+}
+
+bool HarmoniqhordAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+}
+
+void HarmoniqhordAudioProcessor::prepareToPlay (double sampleRate, int)
+{
+    sampleRateNow = sampleRate;
+    engine.setParams (readParams());
+    engine.prepare (sampleRate);                     // allocates here, never on the audio thread
+    engine.snapSmoothers();
+    lastParamChord = -1;                              // the controls' chord is read at the first block
+    rowKeys = 0;
+    rootCount = 0;
+    guiChordIsDown = false;
+    lastInstantOff = pInstantOff->load() > 0.5f;
+    const auto c = getChord();
+    engine.setChord (c.root, c.rows);
+    updateChordState();
+}
+
+// ------------------------------------------------------------------------------------------------ chord
+
+void HarmoniqhordAudioProcessor::setEffectiveChord (int root, int rows)
+{
+    root = ((root % 12) + 12) % 12;
+    rows = hqh::normaliseRows (rows);
+    chordPacked.store (root | (rows << 4));
+    engine.setChord (root, rows);
+}
+
+void HarmoniqhordAudioProcessor::updateChordState()
+{
+    const bool held = guiChordIsDown || rootCount > 0;
+    const bool active = held || pHold->load() > 0.5f;       // Chord hold off: a chord counts only while a button or key is down
+    chordHeldFlag.store (held);
+    engine.setChordState (held, active);
+}
+
+void HarmoniqhordAudioProcessor::allOff()
+{
+    engine.instantOff();
+}
+
+// ------------------------------------------------------------------------------------------------ panel events
+
+void HarmoniqhordAudioProcessor::pushEvent (const GuiEvent& e)
+{
+    const auto w = fifo.write (1);
+    if (w.blockSize1 > 0)      queue[w.startIndex1] = e;
+    else if (w.blockSize2 > 0) queue[w.startIndex2] = e;       // (full: the event is dropped, never blocks)
+}
+
+void HarmoniqhordAudioProcessor::guiChordDown (int root, int rows)
+{
+    root = ((root % 12) + 12) % 12;
+    rows = hqh::normaliseRows (rows);
+    chordPacked.store (root | (rows << 4));                    // the panel shows it at once
+    auto set = [this] (const char* id, float v)
+    {
+        if (auto* prm = apvts.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+        }
+    };
+    set (HqhParams::chordRoot, (float) root);
+    set (HqhParams::chordMajor, (rows & hqh::RowMajor) ? 1.0f : 0.0f);
+    set (HqhParams::chordMinor, (rows & hqh::RowMinor) ? 1.0f : 0.0f);
+    set (HqhParams::chordSeventh, (rows & hqh::RowSeventh) ? 1.0f : 0.0f);
+    GuiEvent e; e.type = GuiEvent::ChordDown; e.a = root; e.b = rows;
+    pushEvent (e);
+}
+
+void HarmoniqhordAudioProcessor::guiChordUp()          { GuiEvent e; e.type = GuiEvent::ChordUp; pushEvent (e); }
+void HarmoniqhordAudioProcessor::guiPlateOn (int gate)  { GuiEvent e; e.type = GuiEvent::PlateOn;  e.a = gate; pushEvent (e); }
+void HarmoniqhordAudioProcessor::guiPlateOff (int gate) { GuiEvent e; e.type = GuiEvent::PlateOff; e.a = gate; pushEvent (e); }
+void HarmoniqhordAudioProcessor::guiInstantOff()        { GuiEvent e; e.type = GuiEvent::InstantOff; pushEvent (e); }
+
+void HarmoniqhordAudioProcessor::handleGuiEvent (const GuiEvent& e)
+{
+    switch (e.type)
+    {
+        case GuiEvent::PlateOn:    engine.gateOn (e.a, kMouseVelocity); break;
+        case GuiEvent::PlateOff:   engine.gateOff (e.a); break;
+        case GuiEvent::ChordDown:  guiChordIsDown = true; setEffectiveChord (e.a, e.b); updateChordState(); break;
+        case GuiEvent::ChordUp:    guiChordIsDown = false; updateChordState(); break;
+        case GuiEvent::InstantOff: allOff(); break;
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ MIDI
+
+namespace
+{
+    int rowsOf (int keys) { return hqh::normaliseRows (keys); }
+}
+
+void HarmoniqhordAudioProcessor::midiNoteOn (int note, float velocity)
+{
+    using namespace HqhMidi;
+    if (note >= kPlateFirst && note <= kPlateLast)
+    {
+        engine.gateOn (note - kPlateFirst, velocity);
+    }
+    else if (note >= kRootFirst && note <= kRootLast)
+    {
+        const int root = note - kRootFirst;
+        for (int i = 0; i < rootCount; ++i)                       // pressed again without a release: move it to the top
+            if (rootStack[i] == root) { for (int j = i; j + 1 < rootCount; ++j) rootStack[j] = rootStack[j + 1]; --rootCount; break; }
+        rootStack[rootCount++] = root;
+        setEffectiveChord (root, rowsOf (rowKeys));
+        updateChordState();
+    }
+    else if (note == kRowMajor || note == kRowMinor || note == kRowSeventh)
+    {
+        rowKeys |= note == kRowMajor ? hqh::RowMajor : (note == kRowMinor ? hqh::RowMinor : hqh::RowSeventh);
+        if (rootCount > 0) setEffectiveChord (rootStack[rootCount - 1], rowsOf (rowKeys));
+    }
+    else if (note == kInstantOff)
+    {
+        allOff();
+    }
+}
+
+void HarmoniqhordAudioProcessor::midiNoteOff (int note)
+{
+    using namespace HqhMidi;
+    if (note >= kPlateFirst && note <= kPlateLast)
+    {
+        engine.gateOff (note - kPlateFirst);
+    }
+    else if (note >= kRootFirst && note <= kRootLast)
+    {
+        const int root = note - kRootFirst;
+        for (int i = 0; i < rootCount; ++i)
+            if (rootStack[i] == root) { for (int j = i; j + 1 < rootCount; ++j) rootStack[j] = rootStack[j + 1]; --rootCount; break; }
+        if (rootCount > 0) setEffectiveChord (rootStack[rootCount - 1], rowsOf (rowKeys));    // another root key is still down
+        updateChordState();                                       // (with none left the chord stays; Chord hold decides)
+    }
+    else if (note == kRowMajor || note == kRowMinor || note == kRowSeventh)
+    {
+        rowKeys &= ~(note == kRowMajor ? hqh::RowMajor : (note == kRowMinor ? hqh::RowMinor : hqh::RowSeventh));
+        if (rootCount > 0) setEffectiveChord (rootStack[rootCount - 1], rowsOf (rowKeys));
+    }
+}
+
+void HarmoniqhordAudioProcessor::handleMidi (const juce::MidiMessage& m)
+{
+    if (m.isNoteOn())                         midiNoteOn (m.getNoteNumber(), m.getFloatVelocity());
+    else if (m.isNoteOff())                   midiNoteOff (m.getNoteNumber());     // (a note-on with velocity 0 is a note-off)
+    else if (m.isAllNotesOff() || m.isAllSoundOff()) allOff();
+}
+
+// ------------------------------------------------------------------------------------------------ audio
+
+void HarmoniqhordAudioProcessor::render (juce::AudioBuffer<float>& buffer, int start, int count)
+{
+    const int channels = buffer.getNumChannels();
+    while (count > 0)
+    {
+        const int n = juce::jmin (count, kChunk);
+        engine.process (mono.data(), n);
+        for (int c = 0; c < channels; ++c)
+            juce::FloatVectorOperations::copy (buffer.getWritePointer (c) + start, mono.data(), n);
+        start += n;
+        count -= n;
+    }
+}
+
+void HarmoniqhordAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    if (buffer.getNumChannels() == 0 || numSamples == 0) { midi.clear(); return; }
+
+    engine.setParams (readParams());
+
+    // The chord controls (automation, a loaded project, the panel): when they change, the plate follows them.
+    {
+        const int root = juce::jlimit (0, 11, juce::roundToInt (pRoot->load()));
+        int rows = 0;
+        if (pMajor->load() > 0.5f)   rows |= hqh::RowMajor;
+        if (pMinor->load() > 0.5f)   rows |= hqh::RowMinor;
+        if (pSeventh->load() > 0.5f) rows |= hqh::RowSeventh;
+        const int packed = root | (hqh::normaliseRows (rows) << 4);
+        if (packed != lastParamChord.load())
+        {
+            lastParamChord.store (packed);
+            setEffectiveChord (root, rows);
+        }
+    }
+    const bool instantNow = pInstantOff->load() > 0.5f;
+    if (instantNow && ! lastInstantOff) allOff();
+    lastInstantOff = instantNow;
+
+    // the panel's mouse
+    {
+        const auto r = fifo.read (fifo.getNumReady());
+        for (int i = 0; i < r.blockSize1; ++i) handleGuiEvent (queue[r.startIndex1 + i]);
+        for (int i = 0; i < r.blockSize2; ++i) handleGuiEvent (queue[r.startIndex2 + i]);
+    }
+    updateChordState();                                                // (Chord hold may have changed)
+
+    // MIDI, sample-accurate: render up to each event, then apply it
+    int pos = 0;
+    for (const auto meta : midi)
+    {
+        const int t = juce::jlimit (pos, numSamples, meta.samplePosition);
+        if (t > pos) { render (buffer, pos, t - pos); pos = t; }
+        handleMidi (meta.getMessage());
+    }
+    render (buffer, pos, numSamples - pos);
+    midi.clear();
+}
+
+juce::AudioProcessorEditor* HarmoniqhordAudioProcessor::createEditor()
+{
+    return new HarmoniqhordAudioProcessorEditor (*this);
+}
+
+// ------------------------------------------------------------------------------------------------ saved projects
+
+void HarmoniqhordAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = apvts.copyState();
+    state.setProperty ("zoom", zoom.load(), nullptr);
+    // the chord as it is now (a chord played from MIDI keys is kept), and Instant off is never saved
+    const auto c = getChord();
+    const bool useEffective = lastParamChord.load() != -1;       // (before the first block the controls are the truth)
+    for (int i = state.getNumChildren(); --i >= 0;)
+    {
+        auto child = state.getChild (i);
+        const auto id = child["id"].toString();
+        auto put = [&] (float v) { child.setProperty ("value", (double) v, nullptr); };
+        if (id == HqhParams::instantOff)         state.removeChild (i, nullptr);
+        else if (! useEffective) {}
+        else if (id == HqhParams::chordRoot)     put ((float) c.root);
+        else if (id == HqhParams::chordMajor)    put ((c.rows & hqh::RowMajor) ? 1.0f : 0.0f);
+        else if (id == HqhParams::chordMinor)    put ((c.rows & hqh::RowMinor) ? 1.0f : 0.0f);
+        else if (id == HqhParams::chordSeventh)  put ((c.rows & hqh::RowSeventh) ? 1.0f : 0.0f);
+    }
+    if (auto xml = state.createXml())
+    {
+        xml->setAttribute ("pluginVersion", JucePlugin_VersionString);
+        copyXmlToBinary (*xml, destData);
+    }
+}
+
+void HarmoniqhordAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            const auto tree = juce::ValueTree::fromXml (*xml);
+            apvts.replaceState (tree);
+            if (tree.hasProperty ("zoom")) setZoom ((int) tree["zoom"]);
+            if (auto* prm = apvts.getParameter (HqhParams::instantOff)) prm->setValueNotifyingHost (0.0f);
+            // the plate follows the chord that was saved
+            const int root = juce::jlimit (0, 11, juce::roundToInt (pRoot->load()));
+            int rows = 0;
+            if (pMajor->load() > 0.5f)   rows |= hqh::RowMajor;
+            if (pMinor->load() > 0.5f)   rows |= hqh::RowMinor;
+            if (pSeventh->load() > 0.5f) rows |= hqh::RowSeventh;
+            chordPacked.store (root | (hqh::normaliseRows (rows) << 4));
+            lastParamChord.store (-1);
+        }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new HarmoniqhordAudioProcessor();
+}

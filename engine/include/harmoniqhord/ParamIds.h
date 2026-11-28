@@ -1,0 +1,68 @@
+// The ids of every control of HarmoniQhord, in their final order.
+//
+// IMPORTANT: these ids and their order were fixed in the first build (0.1.0, milestone 1) and must never change.
+// Saved projects and automation refer to them. Controls for later milestones are already here (they are stored, and
+// shown dimmed on the panel) so nothing has to be added in between. If something must be added one day, add it at the
+// END with ParameterID version 2.
+//
+// Plain C++ (no JUCE) so the engine self-test can compare this list with check/golden/params-1.txt.
+
+#pragma once
+
+namespace hqh
+{
+    namespace id
+    {
+        inline constexpr const char* volume         = "volume";
+        inline constexpr const char* tune           = "tune";
+        inline constexpr const char* mode           = "mode";
+        inline constexpr const char* voice1Level    = "voice1Level";
+        inline constexpr const char* voice2Level    = "voice2Level";
+        inline constexpr const char* sustain        = "sustain";
+        inline constexpr const char* chordVolume    = "chordVolume";
+        inline constexpr const char* chordRoot      = "chordRoot";
+        inline constexpr const char* chordMajor     = "chordMajor";
+        inline constexpr const char* chordMinor     = "chordMinor";
+        inline constexpr const char* chordSeventh   = "chordSeventh";
+        inline constexpr const char* chordHold      = "chordHold";
+        inline constexpr const char* instantOff     = "instantOff";
+        inline constexpr const char* heldNote       = "heldNote";
+        inline constexpr const char* velocity       = "velocity";
+        inline constexpr const char* plateOctave    = "plateOctave";
+        inline constexpr const char* decayTilt      = "decayTilt";
+        inline constexpr const char* plateSmear     = "plateSmear";
+        inline constexpr const char* vibratoRate    = "vibratoRate";
+        inline constexpr const char* vibratoDepth   = "vibratoDepth";
+        inline constexpr const char* brightness     = "brightness";
+        inline constexpr const char* chordNotes     = "chordNotes";
+        inline constexpr const char* quality        = "quality";
+        // milestone 2
+        inline constexpr const char* rhythmVolume   = "rhythmVolume";
+        inline constexpr const char* tempo          = "tempo";
+        inline constexpr const char* tempoSync      = "tempoSync";
+        inline constexpr const char* rhythm84       = "rhythm84";
+        inline constexpr const char* rhythmRun      = "rhythmRun";
+        inline constexpr const char* syncStart      = "syncStart";
+        inline constexpr const char* autoBass       = "autoBass";
+        inline constexpr const char* bassVolume     = "bassVolume";
+        // milestone 3
+        inline constexpr const char* rhythm27       = "rhythm27";
+        inline constexpr const char* rhythm27b      = "rhythm27b";
+        // later
+        inline constexpr const char* keyboardVolume = "keyboardVolume";
+        inline constexpr const char* keyboardOctave = "keyboardOctave";
+        inline constexpr const char* transpose      = "transpose";
+    }
+
+    inline constexpr int kNumParams = 36;
+
+    inline constexpr const char* kParamIds[kNumParams] = {
+        id::volume, id::tune, id::mode, id::voice1Level, id::voice2Level, id::sustain, id::chordVolume,
+        id::chordRoot, id::chordMajor, id::chordMinor, id::chordSeventh, id::chordHold, id::instantOff,
+        id::heldNote, id::velocity, id::plateOctave, id::decayTilt, id::plateSmear, id::vibratoRate,
+        id::vibratoDepth, id::brightness, id::chordNotes, id::quality,
+        id::rhythmVolume, id::tempo, id::tempoSync, id::rhythm84, id::rhythmRun, id::syncStart, id::autoBass,
+        id::bassVolume, id::rhythm27, id::rhythm27b,
+        id::keyboardVolume, id::keyboardOctave, id::transpose
+    };
+}

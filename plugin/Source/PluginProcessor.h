@@ -1,0 +1,118 @@
+// The plugin wrapper. It talks to Logic, reads the control values, turns MIDI and panel events into engine events and hands
+// the engine its blocks. It contains no sound-making code.
+//
+// MIDI map (Logic naming, middle C = C3 = MIDI 60; every channel):
+//   C3 .. C4  (60 .. 72)  the 13 bars of the strum plate (velocity set by the Velocity control)
+//   C1 .. B1  (36 .. 47)  chord root; a held root key plays the organ
+//   C2, D2, E2 (48, 50, 52)  row keys Major, Minor, 7th (hold together for the other four chord types; none = major)
+//   F2 (53), CC 123, CC 120  Instant off
+// Anything else is ignored.
+
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <harmoniqhord/Engine.h>
+#include "Parameters.h"
+
+namespace HqhMidi
+{
+    inline constexpr int kPlateFirst = 60, kPlateLast = 72;
+    inline constexpr int kRootFirst = 36, kRootLast = 47;
+    inline constexpr int kRowMajor = 48, kRowMinor = 50, kRowSeventh = 52;
+    inline constexpr int kInstantOff = 53;
+}
+
+class HarmoniqhordAudioProcessor : public juce::AudioProcessor
+{
+public:
+    HarmoniqhordAudioProcessor();
+    ~HarmoniqhordAudioProcessor() override = default;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override  { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return engine.tailSeconds(); }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return "Default"; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState& getValueTreeState() { return apvts; }
+    hqh::Params readParams() const;                              // what the engine is given
+    const hqh::Engine& getEngine() const { return engine; }
+
+    // ---- the chord (what the plate and the organ follow) -------------------------------------------------------
+    struct Chord { int root = 0; int rows = hqh::RowMajor; };
+    Chord getChord() const { const int v = chordPacked.load(); return { v & 15, v >> 4 }; }
+    bool isChordHeld() const { return chordHeldFlag.load(); }    // a chord button or chord key is down
+
+    // ---- panel events (message thread) -------------------------------------------------------------------------
+    // The mouse. They reach the audio thread through a lock-free queue; the audio thread never waits.
+    void guiChordDown (int root, int rows);                       // also writes the chord controls
+    void guiChordUp();
+    void guiPlateOn (int gate);
+    void guiPlateOff (int gate);
+    void guiInstantOff();
+    static constexpr float kMouseVelocity = 100.0f / 127.0f;
+
+    // The panel's zoom (saved with the project). Index into kZooms.
+    static constexpr int kNumZooms = 5;
+    static constexpr float kZooms[kNumZooms] = { 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
+    static constexpr int kDefaultZoom = 1;
+    int getZoom() const { return zoom.load(); }
+    void setZoom (int z) { zoom = juce::jlimit (0, kNumZooms - 1, z); }
+
+private:
+    struct GuiEvent { enum Type { PlateOn, PlateOff, ChordDown, ChordUp, InstantOff } type = PlateOn; int a = 0, b = 0; };
+    void pushEvent (const GuiEvent&);
+    void handleGuiEvent (const GuiEvent&);
+    void handleMidi (const juce::MidiMessage&);
+    void midiNoteOn (int note, float velocity);
+    void midiNoteOff (int note);
+    void setEffectiveChord (int root, int rows);
+    void updateChordState();
+    void render (juce::AudioBuffer<float>&, int start, int count);
+    void allOff();
+
+    juce::AudioProcessorValueTreeState apvts;
+    hqh::Engine engine;
+    std::atomic<int> zoom { kDefaultZoom };
+
+    std::atomic<float> *pVolume {}, *pTune {}, *pVoice1 {}, *pVoice2 {}, *pSustain {}, *pChordVol {}, *pRoot {}, *pMajor {}, *pMinor {},
+                       *pSeventh {}, *pHold {}, *pInstantOff {}, *pHeld {}, *pVelocity {}, *pOctave {}, *pTilt {}, *pSmear {},
+                       *pVibRate {}, *pVibDepth {}, *pBright {}, *pChordNotes {}, *pQuality {};
+
+    // audio-thread state
+    std::atomic<int> chordPacked { 0 | (hqh::RowMajor << 4) };
+    std::atomic<bool> chordHeldFlag { false };
+    std::atomic<int> lastParamChord { -1 };           // -1: read the controls at the next block
+    bool lastInstantOff = false;
+    bool guiChordIsDown = false;
+    int rowKeys = 0;
+    int rootStack[12] = {};
+    int rootCount = 0;
+    std::vector<float> mono;
+    double sampleRateNow = 48000.0;
+
+    // panel -> audio queue
+    static constexpr int kQueue = 512;
+    juce::AbstractFifo fifo { kQueue };
+    GuiEvent queue[kQueue];
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HarmoniqhordAudioProcessor)
+};

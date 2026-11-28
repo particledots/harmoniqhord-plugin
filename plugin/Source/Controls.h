@@ -1,0 +1,144 @@
+// The panel's own controls: knobs, switches (pill rows, lamp lists, option lamps, round buttons, a grid of small buttons),
+// action buttons, the chord button grid, the strum plate, and the look of menus and pop-ups.
+
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <functional>
+#include "PluginProcessor.h"
+#include "Style.h"
+
+class HqhLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    HqhLookAndFeel();
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
+    void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return HqhStyle::font (11.0f, false, 1.0f); }
+    juce::Font getPopupMenuFont() override { return HqhStyle::font (13.0f); }
+    juce::Font getSliderPopupFont (juce::Slider&) override { return HqhStyle::font (13.0f); }
+    juce::Font getLabelFont (juce::Label&) override { return HqhStyle::font (11.0f, false, 1.0f); }
+};
+
+// A knob bound to one parameter: a black skirt with a cream cap and a dark pointer line. Its gold range arc is part of
+// the panel's fixed artwork. The bounds are the arc's square (62 x 62 units), so the whole ring can be grabbed.
+class HqhKnob : public juce::Slider
+{
+public:
+    HqhKnob (juce::AudioProcessorValueTreeState&, const char* paramId);
+private:
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+// A switch bound to one parameter, drawn in one of five ways:
+//   Pill:   a row of choices in a gold pill; the chosen one is lit by a blue lamp.
+//   List:   choices stacked with a lamp each.
+//   Option: one on/off lamp with its label.
+//   Round:  one on/off round button with its label.
+//   Grid:   small pill buttons in rows and columns (the ten rhythms).
+// firstValue: the parameter value of the first choice (a whole-number control from -1 to +1 has firstValue -1).
+// A cell can be dimmed (it does not exist yet): drawn faint, with a milestone tag, and it ignores clicks.
+class HqhSegments : public juce::Component
+{
+public:
+    enum class Kind { Pill, List, Option, Round, Grid };
+    HqhSegments (juce::RangedAudioParameter&, juce::StringArray labels, Kind kind, int firstValue = 0, int columns = 1);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    int selectedIndex() const { return selected; }
+    const juce::StringArray& getLabels() const { return labels; }
+    bool isToggle() const { return kind == Kind::Option || kind == Kind::Round; }
+    void setDimmedCell (int index, const juce::String& tag) { dimmedCells.set (juce::String (index), tag); }
+    int cellAt (juce::Point<float>) const;
+    void choose (int index);                          // what a click on a cell does
+
+    // The width this switch needs for its labels (Option and Round), in panel units.
+    static float naturalWidth (const juce::String& label, Kind kind);
+
+private:
+    juce::RangedAudioParameter& param;
+    juce::StringArray labels;
+    Kind kind;
+    int firstValue, columns;
+    int selected = 0;
+    juce::StringPairArray dimmedCells;               // index -> tag ("M3")
+    juce::ParameterAttachment attachment;
+};
+
+// A button that does something (Instant off: round).
+class HqhButton : public juce::Component
+{
+public:
+    HqhButton (juce::String label, juce::String shownText, bool round);
+    std::function<void()> onPress, onRelease;
+    void flash() { flashFrames = 6; repaint(); }
+    void tick() { if (flashFrames > 0 && --flashFrames == 0) repaint(); }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    const juce::String& getLabel() const { return label; }
+
+private:
+    juce::String label, shown;
+    bool round;
+    bool down = false;
+    int flashFrames = 0;
+};
+
+namespace HqhDraw
+{
+    // A round button (Instant off) with its label, inside the area r.
+    void roundButton (juce::Graphics&, juce::Rectangle<float> r, const juce::String& text, bool lit);
+    inline constexpr float roundR = 13.0f;      // the button's radius
+    inline constexpr float roundTextGap = 9.0f; // from the button's edge to its label
+    inline constexpr float labelSize = 11.0f, labelSpacing = 1.6f;
+
+    // "C2", "F#4": Logic's naming, middle C = C3 = MIDI 60.
+    juce::String noteName (int midi);
+}
+
+// The 36 chord buttons: 12 roots (circle of fifths, Db to F#) in three rows: Major, Minor, 7th.
+// Mouse down plays the chord (the organ sounds while the button is down); Shift-click in the same column adds or
+// removes a row (two or three fingers together). Mouse up ends it.
+class HqhChordGrid : public juce::Component
+{
+public:
+    explicit HqhChordGrid (HarmoniqhordAudioProcessor&);
+    static constexpr float pitchX = 43.0f, pitchY = 40.0f, buttonW = 38.5f, buttonH = 34.0f;
+    static constexpr int columns = 12, rows = 3;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::Rectangle<float> buttonBounds (int col, int row) const;
+    void press (int col, int row, bool shift);        // what a click does (also used by the check)
+    void release();
+private:
+    HarmoniqhordAudioProcessor& proc;
+    bool pressed = false;
+};
+
+// The strum plate: 13 bars, the lowest at the bottom. Press and drag across the bars: every bar entered sounds once, in
+// either direction; a tap sounds one. The bars glow with their level and show the note they play.
+class HqhPlate : public juce::Component
+{
+public:
+    explicit HqhPlate (HarmoniqhordAudioProcessor&);
+    static constexpr float barH = 11.0f, barGap = 1.5f;
+    static constexpr int bars = hqh::kNumGates;
+    static constexpr float totalH = bars * barH + (bars - 1) * barGap;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::Rectangle<float> barBounds (int gate) const;
+    int gateAt (float y) const;
+    void strumDown (int gate);                        // what the mouse does (also used by the check)
+    void strumMove (int gate);
+    void strumUp();
+    // A number that changes when what the plate shows changes (levels, chord), so the panel redraws it only then.
+    int signature() const;
+private:
+    HarmoniqhordAudioProcessor& proc;
+    int current = -1;
+};
