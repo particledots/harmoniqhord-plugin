@@ -23,6 +23,9 @@ HarmoniqhordAudioProcessor::HarmoniqhordAudioProcessor()
     pRhythmVol = p (rhythmVolume); pTempo = p (tempo); pTempoSync = p (tempoSync); pRhythm84 = p (rhythm84);
     pRun = p (rhythmRun); pSyncStart = p (syncStart); pAutoBass = p (autoBass); pBassVol = p (bassVolume);
     pBassVary = p (bassVary); pBassDirection = p (bassDirection); pBassScale = p (bassScale); pBassNotes = p (bassNotes); pBassSeed = p (bassSeed);
+    pBassSeqOn = p (bassSeqOn); pBassRoot = p (bassRoot); pBassPattern = p (bassPattern);
+    pBassProb = p (bassProb); pBassGate = p (bassGate); pBassAccent = p (bassAccent);
+    resetSeqData();
     engine.setParams (readParams());
     engine.prepare (48000.0);
 }
@@ -64,6 +67,69 @@ void HarmoniqhordAudioProcessor::prepareToPlay (double sampleRate, int)
     updateChordState();
 }
 
+// ------------------------------------------------------------------------------------------------ step lanes
+
+void HarmoniqhordAudioProcessor::resetSeqData()
+{
+    for (int pat = 0; pat < hqh::kSeqPatterns; ++pat)
+    {
+        const hqh::SeqPattern d (pat);
+        for (int l = 0; l < hqh::kSeqLanes; ++l)
+            for (int st = 0; st < hqh::kSeqSteps; ++st)
+                seqData[(size_t) hqh::seqIndex (pat, l, st)].store (d.v[l][st], std::memory_order_relaxed);
+    }
+}
+
+int HarmoniqhordAudioProcessor::getSeqValue (int pattern, int lane, int step) const
+{
+    if (pattern < 0 || pattern >= hqh::kSeqPatterns || lane < 0 || lane >= hqh::kSeqLanes || step < 0 || step >= hqh::kSeqSteps) return 0;
+    return seqData[(size_t) hqh::seqIndex (pattern, lane, step)].load (std::memory_order_relaxed);
+}
+
+void HarmoniqhordAudioProcessor::setSeqValue (int pattern, int lane, int step, int value)
+{
+    if (pattern < 0 || pattern >= hqh::kSeqPatterns || lane < 0 || lane >= hqh::kSeqLanes || step < 0 || step >= hqh::kSeqSteps) return;
+    seqData[(size_t) hqh::seqIndex (pattern, lane, step)].store ((std::uint8_t) juce::jlimit (0, 100, value), std::memory_order_relaxed);
+}
+
+void HarmoniqhordAudioProcessor::resetSeqStep (int pattern, int lane, int step)
+{
+    if (pattern < 0 || pattern >= hqh::kSeqPatterns || lane < 0 || lane >= hqh::kSeqLanes || step < 0 || step >= hqh::kSeqSteps) return;
+    setSeqValue (pattern, lane, step, hqh::SeqPattern (pattern).v[lane][step]);
+}
+
+hqh::SeqPattern HarmoniqhordAudioProcessor::copySeqPattern (int pattern) const
+{
+    hqh::SeqPattern out;
+    const int p = juce::jlimit (0, hqh::kSeqPatterns - 1, pattern);
+    for (int l = 0; l < hqh::kSeqLanes; ++l)
+        for (int st = 0; st < hqh::kSeqSteps; ++st)
+            out.v[l][st] = seqData[(size_t) hqh::seqIndex (p, l, st)].load (std::memory_order_relaxed);
+    return out;
+}
+
+int HarmoniqhordAudioProcessor::getSeqPattern() const
+{
+    return juce::jlimit (0, hqh::kSeqPatterns - 1, juce::roundToInt (pBassPattern->load (std::memory_order_relaxed)));
+}
+
+int HarmoniqhordAudioProcessor::seqPitchNow (int value) const
+{
+    const auto c = getChord();
+    const int root = juce::roundToInt (pBassRoot->load (std::memory_order_relaxed)) - 1;       // the control's 0 = follows the chord
+    return hqh::seqPitchMidi (value, c.root, c.rows, juce::roundToInt (pBassNotes->load (std::memory_order_relaxed)) == 1,
+                              juce::jlimit (0, hqh::kNumScales - 1, juce::roundToInt (pBassScale->load (std::memory_order_relaxed))),
+                              juce::jlimit (-1, 11, root));
+}
+
+int HarmoniqhordAudioProcessor::seqStepsNow() const
+{
+    const bool m27 = isMode27();
+    const int n = m27 ? hqh::kNumRhythms27 : hqh::kNumRhythms84;
+    const int a = juce::jlimit (0, n - 1, juce::roundToInt ((m27 ? pRhythm27 : pRhythm84)->load (std::memory_order_relaxed)));
+    return juce::jlimit (1, hqh::kSeqSteps, hqh::patternDef (m27, a).steps);
+}
+
 // ------------------------------------------------------------------------------------------------ rhythm
 
 // The tempo is the Tempo knob, or the host's tempo when "Follow host tempo" is on and the host gives one. When the host is
@@ -101,6 +167,12 @@ void HarmoniqhordAudioProcessor::updateRhythm()
     s.bass.scale = juce::jlimit (0, hqh::kNumScales - 1, juce::roundToInt (pBassScale->load()));
     s.bass.notes = juce::roundToInt (pBassNotes->load()) == 1 ? hqh::BassNotesScale : hqh::BassNotesChord;
     s.bass.seed = juce::jlimit (0, hqh::kBassSeedMax, juce::roundToInt (pBassSeed->load()));
+    s.bass.scaleRoot = juce::jlimit (-1, 11, juce::roundToInt (pBassRoot->load()) - 1);          // the control's 0 = follows the chord
+    s.bass.seqOn = pBassSeqOn->load() > 0.5f;
+    s.bass.prob = juce::jlimit (0.0f, 1.0f, pBassProb->load());
+    s.bass.gateAmt = juce::jlimit (0.0f, 1.0f, pBassGate->load());
+    s.bass.accentAmt = juce::jlimit (0.0f, 1.0f, pBassAccent->load());
+    if (s.bass.seqOn) s.bass.seq = copySeqPattern (getSeqPattern());                              // (64 values, once per block)
     s.bpm = (follow && haveTempo) ? hostBpm : (double) pTempo->load();
     engine.setHostTransport (follow && playing && havePpq, ppq * 4.0);      // (ppq counts quarter notes; steps are sixteenths)
     engine.setRhythm (s);
@@ -327,6 +399,9 @@ void HarmoniqhordAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     }
     render (buffer, pos, numSamples - pos);
     midi.clear();
+    // where the Sequenced bass is on its lanes (for the panel's marker)
+    seqPlayStep.store (pBassSeqOn->load() > 0.5f && pAutoBass->load() > 0.5f && engine.rhythmState().running()
+                           ? engine.rhythmState().stats().lastBassIdx : -1, std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* HarmoniqhordAudioProcessor::createEditor()
@@ -341,6 +416,12 @@ void HarmoniqhordAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
     auto state = apvts.copyState();
     state.setProperty ("zoom", zoom.load(), nullptr);
     state.setProperty ("bassSeqShown", seqShown.load() ? 1 : 0, nullptr);
+    {
+        // the step lanes of the 16 patterns: 1024 bytes as hex text (not controls, so not in the parameter list)
+        std::uint8_t bytes[hqh::kSeqBytes];
+        for (int i = 0; i < hqh::kSeqBytes; ++i) bytes[i] = seqData[(size_t) i].load (std::memory_order_relaxed);
+        state.setProperty ("bassSeqData", "1:" + juce::String::toHexString (bytes, hqh::kSeqBytes, 0), nullptr);
+    }
     // the chord as it is now (a chord played from MIDI keys is kept), and Instant off is never saved
     const auto c = getChord();
     const bool useEffective = lastParamChord.load() != -1;       // (before the first block the controls are the truth)
@@ -372,6 +453,20 @@ void HarmoniqhordAudioProcessor::setStateInformation (const void* data, int size
             apvts.replaceState (tree);
             if (tree.hasProperty ("zoom")) setZoom ((int) tree["zoom"]);
             setSeqShown (tree.hasProperty ("bassSeqShown") ? ((int) tree["bassSeqShown"] != 0) : true);       // (projects from before milestone 4: shown)
+            // the step lanes: a project from before the second slice has none (the starting patterns); anything unreadable is ignored
+            resetSeqData();
+            if (tree.hasProperty ("bassSeqData"))
+            {
+                const auto text = tree["bassSeqData"].toString();
+                if (text.startsWith ("1:"))
+                {
+                    juce::MemoryBlock mb;
+                    mb.loadFromHexString (text.substring (2));
+                    if ((int) mb.getSize() == hqh::kSeqBytes)
+                        for (int i = 0; i < hqh::kSeqBytes; ++i)
+                            seqData[(size_t) i].store ((std::uint8_t) juce::jlimit (0, 100, (int) ((const std::uint8_t*) mb.getData())[i]), std::memory_order_relaxed);
+                }
+            }
             if (auto* prm = apvts.getParameter (HqhParams::instantOff)) prm->setValueNotifyingHost (0.0f);
             if (auto* prm = apvts.getParameter (HqhParams::rhythmRun)) prm->setValueNotifyingHost (0.0f);      // a project never opens with the drums running
             // the plate follows the chord that was saved

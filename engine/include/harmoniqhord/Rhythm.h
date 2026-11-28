@@ -35,7 +35,7 @@ namespace hqh
         bool syncStart = false;
         bool autoBass = false;
         double bpm = 120.0;
-        BassSettings bass;          // the bass sequencer's first slice (milestone 4): Direction, Vary, Notes, Scale, Seed
+        BassSettings bass;          // the bass sequencer (milestone 4): Direction, Vary, Notes, Scale, Seed, Root, and the Sequenced bass lanes
     };
 
     // What happened (read by the self-test and the panel; never by the sound).
@@ -45,6 +45,7 @@ namespace hqh
         int lastStep = -1;
         long bassNotes = 0;
         int lastBassMidi = -1;
+        int lastBassIdx = -1;      // the lane step the Sequenced bass read last (after Direction): the panel's play marker
         long drumHits = 0;
     };
 
@@ -93,7 +94,7 @@ namespace hqh
         };
         struct BassVoice
         {
-            float phase = 0.0f, inc = 0.0f, env = 0.0f;
+            float phase = 0.0f, inc = 0.0f, env = 0.0f, level = 1.0f;     // level: the note's strength (accent); 1 = the plain bass
             int state = 0;                  // 0 idle, 1 attack, 2 sounding, 3 release
             long gateLeft = 0;
         };
@@ -102,7 +103,7 @@ namespace hqh
         void start();
         void fire (int layer, int step);
         void trigger (int drum, float vel);
-        void triggerBassMidi (int midi);
+        void triggerBassMidi (int midi, float gateSteps = 0.0f, float level = 1.0f);   // gateSteps 0 = the rhythm's own bass length
         int firstStepAtOrAfter (int layer, double pos) const;
         void resyncNext();                                   // each layer's next step, from pos_
         void rebasePass();                                   // the step count at the start of the pass the clock is in

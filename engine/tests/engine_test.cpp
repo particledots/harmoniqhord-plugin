@@ -792,21 +792,27 @@ static void testFrozenIds()
     const auto g2 = readLines (std::string (HQH_GOLDEN_DIR) + "/params-2.txt");
     CHECK (! g1.empty() && ! g2.empty(), "check/golden/params-1.txt and params-2.txt exist");
     CHECK ((int) g1.size() == kNumParamsV1, "%d ids in params-1.txt", (int) g1.size());
-    CHECK ((int) g2.size() == kNumParams, "%d ids in params-2.txt", (int) g2.size());
+    CHECK ((int) g2.size() == kNumParamsV2, "%d ids in params-2.txt", (int) g2.size());
+    const auto g3 = readLines (std::string (HQH_GOLDEN_DIR) + "/params-3.txt");
+    CHECK ((int) g3.size() == kNumParams, "%d ids in params-3.txt", (int) g3.size());
+    int same3 = 0;
+    for (int i = 0; i < kNumParams && i < (int) g3.size(); ++i)
+        if (g3[(size_t) i] == kParamIds[i]) ++same3; else std::printf ("id %d differs: golden %s, now %s\n", i, g3[(size_t) i].c_str(), kParamIds[i]);
+    CHECK (same3 == kNumParams, "control ids: %d of %d identical to params-3.txt", same3, kNumParams);
     int same1 = 0, same2 = 0;
     for (int i = 0; i < kNumParamsV1 && i < (int) g1.size(); ++i)
     {
         if (g1[(size_t) i] == kParamIds[i]) ++same1;
         else std::printf ("id %d differs: golden %s, now %s\n", i, g1[(size_t) i].c_str(), kParamIds[i]);
     }
-    for (int i = 0; i < kNumParams && i < (int) g2.size(); ++i)
+    for (int i = 0; i < kNumParamsV2 && i < (int) g2.size(); ++i)
     {
         if (g2[(size_t) i] == kParamIds[i]) ++same2;
         else std::printf ("id %d differs: golden %s, now %s\n", i, g2[(size_t) i].c_str(), kParamIds[i]);
     }
     CHECK (same1 == kNumParamsV1, "control ids: %d of %d of the first build are identical", same1, kNumParamsV1);
-    CHECK (same2 == kNumParams, "control ids: %d of %d identical to params-2.txt", same2, kNumParams);
-    std::printf ("control ids: %d of %d identical to check/golden/params-1.txt, %d of %d to params-2.txt\n", same1, kNumParamsV1, same2, kNumParams);
+    CHECK (same2 == kNumParamsV2, "control ids: %d of %d identical to params-2.txt", same2, kNumParamsV2);
+    std::printf ("control ids: %d of %d identical to check/golden/params-1.txt, %d of %d to params-2.txt\n", same1, kNumParamsV1, same2, kNumParamsV2);
 }
 
 
@@ -1552,6 +1558,138 @@ static BassNote plainNote (const PatternDef& d, int step, int root, int rows)
 
 static bool sameNote (const BassNote& a, const BassNote& b) { return a.play == b.play && (! a.play || a.midi == b.midi); }
 
+
+// ================================================================================================ the step lanes (second slice)
+
+static void testSeqLanes()
+{
+    std::printf ("--- sequenced bass: step lanes\n");
+    const PatternDef& d = kPatterns84[0];
+    const int root = 0, rows = RowMajor;
+
+    // starting patterns: 4 of them, 16 in all, the first is the plain bass's first pattern shape
+    {
+        const SeqPattern p0 (0);
+        CHECK (p0.v[LanePitch][0] == 0 && p0.v[LaneProb][0] == 100 && p0.v[LaneProb][1] == 0, "starting pattern 1: a note on step 1, a rest on step 2");
+        CHECK (p0.v[LaneAccent][0] == 100 && p0.v[LaneAccent][1] == 0 && p0.v[LaneGate][0] == 75, "starting pattern 1: accent on every fourth step, gate 75");
+        CHECK (p0.v[LanePitch][4] == 29 && SeqPattern (4) == SeqPattern (0), "the sixteen patterns repeat the four starting shapes");
+        CHECK (! (SeqPattern (1) == SeqPattern (0)), "starting patterns 1 and 2 differ");
+    }
+    // pitch pool: chord pool, 2 octaves
+    {
+        int pool[32];
+        const int n = seqPitchPool (rows, false, 0, pool);
+        CHECK (n == 7 && pool[0] == 0 && pool[6] == 24, "chord pool: 7 notes from the root up two octaves (%d)", n);
+        CHECK (seqPitchMidi (0, 0, rows, false, 0, -1) == kSeqBase, "pitch 0 = the root, C2 (%d)", seqPitchMidi (0, 0, rows, false, 0, -1));
+        CHECK (seqPitchMidi (100, 0, rows, false, 0, -1) == kSeqBase + 24, "pitch 100 = two octaves up (%d)", seqPitchMidi (100, 0, rows, false, 0, -1));
+        CHECK (seqPitchMidi (50, 0, rows, false, 0, -1) == kSeqBase + 12, "pitch 50 = the octave");
+        CHECK (seqPitchMidi (0, 7, rows, false, 0, -1) == kSeqBase + 7 && seqPitchMidi (0, 7, rows, false, 0, 2) == kSeqBase + 7
+                   && seqPitchMidi (0, 7, rows, true, 0, -1) == kSeqBase + 7 && seqPitchMidi (0, 7, rows, true, 0, 2) == kSeqBase + 2,
+               "Root menu: it sets the scale's root (D), only with Notes = Chord + scale; otherwise pitch 0 follows the chord (G)");
+        const int ns = seqPitchPool (rows, true, 0, pool);
+        CHECK (ns == 15 && pool[0] == 0 && pool[ns - 1] == 24, "scale pool (C major): the 15 scale notes in two octaves (%d)", ns);
+        for (int v = 0; v <= 100; ++v)
+        {
+            const int m = seqPitchMidi (v, 5, rows, false, 0, -1);
+            if (m < kSeqBase || m > kSeqBase + 11 + 24) { CHECK (false, "pitch %d out of range (%d)", v, m); break; }
+        }
+    }
+    // gate and level
+    {
+        CHECK (std::fabs (seqGateSteps (50, 0.5f) - 1.0f) < 1.0e-5f, "gate lane 50, knob centre: one step");
+        CHECK (seqGateSteps (100, 1.0f) == kSeqGateMaxSteps && seqGateSteps (0, 0.0f) == kSeqGateMinSteps, "gate is kept between 0.1 and 4 steps");
+        CHECK (seqLevel (100, 1.0f) == 1.0f && std::fabs (seqLevel (0, 1.0f) - 0.4f) < 1.0e-5f && seqLevel (0, 0.0f) == 1.0f,
+               "accent: full at 100, 40%% at 0 with the knob up, no effect with the knob down");
+    }
+
+    // ---- through bassSlot
+    {
+        BassSettings b;
+        b.seqOn = true;
+        b.seq = SeqPattern (0);
+        int plays = 0, bad = 0;
+        for (long long k = 0; k < 64; ++k)
+        {
+            const auto n = bassSlot (d, k, root, rows, b);
+            const int st = (int) (k % d.steps);
+            if (n.play != (b.seq.v[LaneProb][st] > 0)) ++bad;
+            if (n.play) { ++plays; if (n.midi != seqPitchMidi (b.seq.v[LanePitch][st], root, rows, false, 0, -1)) ++bad; }
+        }
+        CHECK (bad == 0 && plays > 0, "Sequenced bass follows the lanes (%d notes in 64 steps, %d wrong)", plays, bad);
+
+        // Prob 50: the chance is fixed by the seed and the step count (same twice), about half the notes play
+        BassSettings h = b;
+        for (int s = 0; s < kSeqSteps; ++s) { h.seq.v[LaneProb][s] = 100; h.seq.v[LanePitch][s] = 0; }
+        h.prob = 0.5f;
+        int played = 0, differ = 0;
+        for (long long k = 0; k < 2000; ++k)
+        {
+            const auto a = bassSlot (d, k, root, rows, h), c = bassSlot (d, k, root, rows, h);
+            if (a.play) ++played;
+            if (a.play != c.play) ++differ;
+        }
+        CHECK (differ == 0, "Prob: the same step count gives the same answer every time");
+        CHECK (played > 800 && played < 1200, "Prob 50%%: about half of 2000 steps play (%d)", played);
+        h.prob = 0.0f;
+        int none = 0;
+        for (long long k = 0; k < 200; ++k) if (bassSlot (d, k, root, rows, h).play) ++none;
+        CHECK (none == 0, "Prob knob at 0: nothing plays");
+        h.prob = 1.0f;
+        int all = 0;
+        for (long long k = 0; k < 200; ++k) if (bassSlot (d, k, root, rows, h).play) ++all;
+        CHECK (all == 200, "Prob knob at 100%% and every step at 100: everything plays");
+
+        // switched off, the bass is the plain bass again (the lanes are ignored)
+        BassSettings off = b; off.seqOn = false; off.seq = SeqPattern (2);
+        int same = 0;
+        for (long long k = 0; k < 64; ++k)
+        {
+            const auto p = bassSlot (d, k, root, rows, BassSettings());
+            const auto q = bassSlot (d, k, root, rows, off);
+            if (p.play == q.play && (! p.play || (p.midi == q.midi && p.gate == q.gate && p.level == q.level))) ++same;
+        }
+        CHECK (same == 64, "Sequenced bass off: the plain bass, whatever the lanes hold (%d of 64)", same);
+        // Vary still works on top, and added notes are one step long and plain
+        BassSettings v = b; v.vary = 1.0f; v.seed = 7;
+        int added = 0, addedBad = 0, changed = 0;
+        for (long long k = 1; k < 400; ++k)
+        {
+            if (k % d.steps == 0) continue;
+            const auto n = bassSlot (d, k, root, rows, v), m = bassSlot (d, k, root, rows, b);
+            if (n.play != m.play || n.midi != m.midi) ++changed;
+            if (n.play && ! m.play) { ++added; if (n.gate != 1.0f || n.level != seqPlainLevel (v.accentAmt)) ++addedBad; }
+        }
+        CHECK (changed > 50 && added > 5 && addedBad == 0, "Vary works on the lanes: %d steps changed, %d added (all one step, plain), %d wrong", changed, added, addedBad);
+        // Root menu in scale mode changes the passing notes' scale, not the lanes' chord root
+        BassSettings sc = v; sc.notes = BassNotesScale; sc.scale = 0; sc.scaleRoot = 2;
+        bool inRange = true;
+        for (long long k = 0; k < 400; ++k) { const auto n = bassSlot (d, k, root, rows, sc); if (n.play && (n.midi < 24 || n.midi > 96)) inRange = false; }
+        CHECK (inRange, "scale mode with a Root: every note stays in range");
+    }
+
+    // ---- through the Rhythm: the notes, their length and strength
+    {
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 120.0, true, false, true);
+        s.bass.seqOn = true;
+        s.bass.seq = SeqPattern (0);
+        for (int st = 0; st < kSeqSteps; ++st) { s.bass.seq.v[LaneGate][st] = 100; s.bass.seq.v[LaneAccent][st] = 0; }
+        s.bass.accentAmt = 1.0f;       // accent 0 -> 40% level
+        r.setSettings (s);
+        double peak = 0.0;
+        bool finite = true;
+        for (long i = 0; i < 6 * 48000; ++i)
+        {
+            float d = 0.0f, b = 0.0f;
+            r.tick (d, b);
+            if (! std::isfinite (b)) finite = false;
+            peak = std::max (peak, (double) std::fabs (b));
+        }
+        CHECK (finite && peak > 0.001 && peak < 2.0, "Rhythm with Sequenced bass sounds and is finite (peak %.3f)", peak);
+        CHECK (r.stats().lastBassIdx >= 0 && r.stats().lastBassIdx < kSeqSteps, "the play marker reports a lane step (%d)", r.stats().lastBassIdx);
+    }
+}
+
 static void testBassSeq()
 {
     // ---- the 28 scales as data
@@ -1963,6 +2101,7 @@ int main()
     testRhythm();
     testMode27();
     testBassSeq();
+    testSeqLanes();
     testCpu();
     std::printf ("engine tests: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

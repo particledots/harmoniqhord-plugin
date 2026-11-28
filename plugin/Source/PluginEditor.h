@@ -37,6 +37,8 @@ public:
     juce::ComboBox& getDirectionBox() { return directionBox; }
     juce::ComboBox& getScaleBox() { return scaleBox; }
     juce::ComboBox& getNotesBox() { return notesBox; }
+    juce::ComboBox& getRootBox() { return rootBox; }
+    HqhLane& getLane (int i) { return *lanes[i]; }      // 0 Pitch, 1 Prob, 2 Gate, 3 Accent
     int panelHeight() const { return HqhStyle::panelHeightFor (proc.isSeqShown()); }
     void applyLayout();                               // places everything for the shown / hidden state
     void refreshTexts() { updateTexts(); }
@@ -86,8 +88,11 @@ private:
     std::unique_ptr<HqhButton> instantOffOwned;
     juce::ComboBox zoomMenu;
     HqhToggle seqToggle { "BASS SEQ", true };
-    juce::ComboBox directionBox, scaleBox, notesBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> directionAtt, scaleAtt, notesAtt;
+    juce::ComboBox directionBox, scaleBox, notesBox, rootBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> directionAtt, scaleAtt, notesAtt, rootAtt;
+    std::unique_ptr<HqhLane> lanes[4];                // Pitch, Prob, Gate, Accent
+    int laneSig[4] = { 0, 0, 0, 0 };
+    std::vector<juce::Component*> seqParts;           // the second slice's controls: only there when the section is shown
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> lowParts;     // Rhythm's controls and where they sit with the section hidden
 
     std::vector<juce::String> valueTexts;     // one per knob spec

@@ -197,6 +197,12 @@ namespace hqh
         bassSet_.seed = std::min (kBassSeedMax, std::max (0, s.bass.seed));
         bassSet_.scale = std::min (kNumScales - 1, std::max (0, s.bass.scale));
         bassSet_.notes = s.bass.notes == BassNotesScale ? BassNotesScale : BassNotesChord;
+        bassSet_.scaleRoot = std::min (11, std::max (-1, s.bass.scaleRoot));
+        bassSet_.seqOn = s.bass.seqOn;
+        bassSet_.prob = std::min (1.0f, std::max (0.0f, s.bass.prob));
+        bassSet_.gateAmt = std::min (1.0f, std::max (0.0f, s.bass.gateAmt));
+        bassSet_.accentAmt = std::min (1.0f, std::max (0.0f, s.bass.accentAmt));
+        bassSet_.seq = s.bass.seq;
 
         if (s.mode27 != curMode27_ || s.pattern != curA_ || s.pattern2 != curB_)
         {
@@ -286,7 +292,7 @@ namespace hqh
         }
     }
 
-    void Rhythm::triggerBassMidi (int midi)
+    void Rhythm::triggerBassMidi (int midi, float gateSteps, float level)
     {
         const PatternDef& d = layer (0);                         // the bass follows the first rhythm
         const float hz = (float) midiToHz ((double) midi);
@@ -296,7 +302,8 @@ namespace hqh
         BassVoice& v = bass_[bassLast_];
         v.inc = hz / (float) fs_;
         v.state = 1;
-        v.gateLeft = (long) (d.bassSteps * stepSamples_ * kGateFraction) + 1;
+        v.level = level;
+        v.gateLeft = (long) ((gateSteps > 0.0f ? (double) gateSteps : (double) d.bassSteps) * stepSamples_ * kGateFraction) + 1;
         ++stats_.bassNotes;
         stats_.lastBassMidi = midi;
     }
@@ -320,7 +327,8 @@ namespace hqh
             if (autoBass_ && chordActive_)
             {
                 const BassNote n = bassSlot (d, passBase_ + absStep, root_, rows_, bassSet_);
-                if (n.play) triggerBassMidi (n.midi);
+                if (bassSet_.seqOn) stats_.lastBassIdx = bassStepIndex (passBase_ + absStep, d.steps, bassSet_);
+                if (n.play) triggerBassMidi (n.midi, n.gate, n.level);
             }
         }
     }
@@ -414,7 +422,7 @@ namespace hqh
             if (v.state == 1) { v.env += bassAtk_; if (v.env >= 1.0f) { v.env = 1.0f; v.state = 2; } }
             else if (v.state == 2) { v.env *= bassDecay_; if (--v.gateLeft <= 0) v.state = 3; }
             else { v.env *= bassRel_; if (v.env < 1.0e-4f) { v.env = 0.0f; v.state = 0; continue; } }
-            b += v.env * square (v.phase, v.inc);
+            b += v.env * v.level * square (v.phase, v.inc);
             v.phase += v.inc;
             if (v.phase >= 1.0f) v.phase -= 1.0f;
         }

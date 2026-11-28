@@ -2,6 +2,7 @@
 #include <harmoniqhord/Chords.h>
 #include <harmoniqhord/Params.h>
 #include <harmoniqhord/BassLine.h>
+#include <harmoniqhord/SeqBass.h>
 
 namespace HqhParams
 {
@@ -30,9 +31,9 @@ namespace
     {
         l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, version }, name, items, def));
     }
-    void addBool (Layout& l, const char* id, const char* name, bool def)
+    void addBool (Layout& l, const char* id, const char* name, bool def, int version = 1)
     {
-        l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, name, def));
+        l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, version }, name, def));
     }
 }
 
@@ -48,6 +49,13 @@ juce::StringArray rhythm27Names() { return { "Rock", "Waltz", "Slow Rock", "Lati
 juce::StringArray directionNames() { juce::StringArray a; for (const char* n : hqh::kDirectionNames) a.add (n); return a; }
 juce::StringArray scaleNames()     { juce::StringArray a; for (const char* n : hqh::kScaleNames) a.add (n); return a; }
 juce::StringArray bassNotesNames() { juce::StringArray a; for (const char* n : hqh::kBassNotesNames) a.add (n); return a; }
+juce::StringArray bassRootNames()
+{
+    juce::StringArray a { "Follows chord" };
+    for (const char* n : hqh::kRootNames) a.add (n);
+    return a;
+}
+juce::StringArray bassPatternNames() { juce::StringArray a; for (int i = 1; i <= hqh::kSeqPatterns; ++i) a.add (juce::String (i)); return a; }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
@@ -111,6 +119,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     addChoice (l, bassScale, "Bass scale", scaleNames(), 0, 2);
     addChoice (l, bassNotes, "Bass notes", bassNotesNames(), hqh::BassNotesChord, 2);
     addInt (l, bassSeed, "Bass seed", 0, hqh::kBassSeedMax, 0, [] (int v, int) { return juce::String (v); }, 2);
+    // milestone 4, the second slice: the Sequenced bass, appended at the end, ParameterID version 3 (the 41 above never change)
+    addBool (l, bassSeqOn, "Sequenced bass", false, 3);
+    addChoice (l, bassRoot, "Bass root", bassRootNames(), 0, 3);
+    addChoice (l, bassPattern, "Bass pattern", bassPatternNames(), 0, 3);
+    addFloat (l, bassProb, "Bass prob", 0.0f, 1.0f, 1.0f, percent, 3);
+    addFloat (l, bassGate, "Bass gate", 0.0f, 1.0f, 0.5f, [] (float v, int) { return "x" + juce::String (std::exp2 ((v - 0.5f) * 2.0f), 2); }, 3);
+    addFloat (l, bassAccent, "Bass accent", 0.0f, 1.0f, 0.5f, percent, 3);
     return l;
 }
 }

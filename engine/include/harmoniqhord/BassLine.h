@@ -11,6 +11,11 @@
 //              an added note is a passing note, a scale step above or below the note that comes next).
 //   Scale      one of 28 scales, rooted on the chord's root.
 //   Seed       the dice. The same seed gives the same line every time.
+//   Root       (second slice) the root of the scale: the chord's root ("follows the chord", the default) or a fixed note.
+//   Sequenced  (second slice) when on, the notes are not read from the rhythm's bass row but from the step lanes (SeqBass.h): Pitch,
+//              Prob, Gate and Accent of the chosen pattern, shaped by the Prob, Gate and Accent knobs. Direction, Vary, Notes, Scale,
+//              Root and Seed work on that line exactly as they do on the rhythm's own. The lanes are 16 steps; a rhythm with fewer
+//              steps in its bar (Waltz 12, March 8) reads the first 12 or 8.
 //
 // Everything is a pure function of the step count k (steps since the start of the song's grid when the host is playing, since
 // Start otherwise): there is no state, so the result is the same whatever the block size, after a loop or a jump, and in every
@@ -20,6 +25,7 @@
 
 #include "RhythmPatterns.h"
 #include "Scales.h"
+#include "SeqBass.h"
 
 #include <cstdint>
 
@@ -47,11 +53,20 @@ namespace hqh
         int seed = 0;                    // 0 to kBassSeedMax
         int scale = 0;                   // index into kScaleNames
         int notes = BassNotesChord;
+        int scaleRoot = -1;              // the Root menu: -1 = follows the chord, 0 to 11 = a fixed note (second slice)
+        // the Sequenced bass (second slice): the step lanes of the chosen pattern and the three knobs that shape them
+        bool seqOn = false;
+        float prob = 1.0f;               // Prob knob: multiplies every step's chance (1 = as drawn)
+        float gateAmt = 0.5f;            // Gate knob: the middle = as drawn
+        float accentAmt = 0.5f;          // Accent knob: how much louder accented steps are
+        SeqPattern seq;
         // the plain bass of milestone 2 and 3: nothing changes
-        bool isPlain() const { return direction == DirForward && vary <= 0.0f; }
+        bool isPlain() const { return direction == DirForward && vary <= 0.0f && ! seqOn; }
     };
 
-    struct BassNote { bool play = false; int midi = 0; };
+    // What a slot plays: a note or a rest. gate (in steps) and level are only given by the Sequenced bass; gate 0 = the rhythm's own
+    // bass length, level 1 = full.
+    struct BassNote { bool play = false; int midi = 0; float gate = 0.0f; float level = 1.0f; };
 
     // The semitones above the chord's root of a bass letter (R T F S O).
     int bassOffsetOf (char letter, int rows);

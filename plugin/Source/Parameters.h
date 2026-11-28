@@ -16,7 +16,7 @@
 namespace HqhParams
 {
     using namespace hqh::id;
-    inline constexpr int kNumControls = hqh::kNumParams;      // 41 (39 are saved: Instant off and Start / stop are momentary)
+    inline constexpr int kNumControls = hqh::kNumParams;      // 47 (45 are saved: Instant off and Start / stop are momentary)
 
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -27,4 +27,6 @@ namespace HqhParams
     juce::StringArray directionNames();
     juce::StringArray scaleNames();
     juce::StringArray bassNotesNames();
+    juce::StringArray bassRootNames();       // "Follows chord", then the twelve notes
+    juce::StringArray bassPatternNames();    // "1" to "16"
 }

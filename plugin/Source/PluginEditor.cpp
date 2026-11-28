@@ -102,22 +102,10 @@ namespace
     void drawSeqLater (juce::Graphics& g)
     {
         const float a = dimAlpha;
-        // pattern buttons 1 to 16, Chain, Sequenced bass
-        textIn (g, "PATTERN", rowFont(), 34.0f, kPatY + 14.0f, goldText().withAlpha (a), juce::Justification::centredLeft);
-        for (int i = 0; i < 16; ++i)
-        {
-            const auto r = juce::Rectangle<float> (150.0f + (float) i * 24.0f, kPatY, 22.0f, kPatH).reduced (0.5f);
-            if (i == 0) { g.setColour (lampFill().withAlpha (a)); g.fillRoundedRectangle (r, 5.0f); }
-            g.setColour ((i == 0 ? lamp() : gold()).withAlpha (a));
-            g.drawRoundedRectangle (r, 5.0f, 0.8f);
-            textIn (g, juce::String (i + 1), font (9.5f, false, 0.4f), r.getCentreX(), r.getCentreY() + 3.5f, (i == 0 ? text() : muted()).withAlpha (a), juce::Justification::centred);
-        }
+        // Chain (later). The pattern buttons, Sequenced bass, Root and the Pitch / Prob / Gate / Accent lanes are live (second slice).
         dimPill (g, { 540.0f, kPatY - 1.0f, 124.0f, 22.0f }, "CHAIN", juce::String::fromUTF8 ("1\xc2\xb7" "3\xc2\xb7" "3\xc2\xb7" "2"));
-        dimPill (g, { 672.0f, kPatY - 1.0f, 188.0f, 22.0f }, "SEQUENCED BASS", "ON");
-        // Root menu (Direction, Scale and Notes are live controls)
-        dimPill (g, { 706.0f, kMenuY, 154.0f, kMenuH }, "ROOT", "Chord");
 
-        // the seven step lanes
+        // the step lanes: Pitch, Prob, Gate and Accent are live (their own components); the three below are still artwork
         struct Lane { const char* name; int kind; const char* v[16]; float h[16]; };
         static const Lane lanes[7] = {
             { "PITCH",  0, {}, { .35f, .5f, .35f, .7f, .35f, .5f, .9f, .5f, .35f, .5f, .35f, .7f, .35f, .6f, .8f, .5f } },
@@ -129,30 +117,23 @@ namespace
             { "COND",   1, { "-", "-", "1:2", "-", "-", "-", "3:4", "-", "-", "-", "1:2", "-", "-", "-", "!1", "-" }, {} },
         };
         for (int c = 0; c < 16; ++c)
-            textIn (g, juce::String (c + 1), font (8.5f, false, 0.2f), kLaneX + (float) c * kStepPitch + kStepW * 0.5f, kLaneHeadY + 3.0f, faint().withAlpha (a + 0.3f), juce::Justification::centred);
+            textIn (g, juce::String (c + 1), font (8.5f, false, 0.2f), kLaneX + (float) c * kStepPitch + kStepW * 0.5f, kLaneHeadY + 3.0f, faint().withAlpha (0.6f), juce::Justification::centred);
         for (int l = 0; l < 7; ++l)
         {
             const float y = kLaneY + (float) l * kLanePitch;
-            textIn (g, lanes[l].name, font (9.5f, false, 1.2f), 34.0f, y + 11.5f, muted().withAlpha (a), juce::Justification::centredLeft);
+            const bool live = l == 0 || l == 1 || l == 3 || l == 4;
+            textIn (g, lanes[l].name, font (9.5f, false, 1.2f), 34.0f, y + 11.5f, live ? muted() : muted().withAlpha (a), juce::Justification::centredLeft);
+            if (live) continue;
             for (int c = 0; c < 16; ++c)
             {
                 const auto r = juce::Rectangle<float> (kLaneX + (float) c * kStepPitch, y, kStepW, kLaneH).reduced (0.5f);
                 g.setColour (skirt().withAlpha (a));
                 g.fillRoundedRectangle (r, 3.0f);
-                if (lanes[l].kind == 0)
-                {
-                    g.setColour (gold().withAlpha (a * 0.75f));
-                    const float h = r.getHeight() * lanes[l].h[c];
-                    g.fillRect (r.getX() + 1.0f, r.getBottom() - h, r.getWidth() - 2.0f, h);
-                }
-                g.setColour ((c == 6 ? lamp() : skirtLine()).withAlpha (c == 6 ? a : 1.0f));
+                g.setColour (skirtLine().withAlpha (1.0f));
                 g.drawRoundedRectangle (r, 3.0f, 0.8f);
-                if (lanes[l].kind == 1)
-                {
-                    const juce::String t = lanes[l].v[c];
-                    const bool quiet = t == "1" || t == "0" || t == "-";
-                    textIn (g, t, font (9.0f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.2f, (quiet ? faint() : text()).withAlpha (quiet ? a + 0.3f : a), juce::Justification::centred);
-                }
+                const juce::String t = lanes[l].v[c];
+                const bool quiet = t == "1" || t == "0" || t == "-";
+                textIn (g, t, font (9.0f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.2f, (quiet ? faint() : text()).withAlpha (quiet ? a + 0.3f : a), juce::Justification::centred);
             }
         }
         // branch buttons under the lanes
@@ -166,10 +147,7 @@ namespace
             textIn (g, br[i], font (9.5f, false, 1.1f), r.getCentreX(), r.getCentreY() + 3.5f, muted().withAlpha (a), juce::Justification::centred);
         }
         // the knobs that have no control yet
-        dimKnob (g, 740.0f, kKnobRow1, kSeqRing, 100.0f, "PROB");
-        dimKnob (g, 820.0f, kKnobRow1, kSeqRing, 20.0f, "GATE");
         dimKnob (g, 580.0f, kKnobRow2, kSeqRing, -70.0f, "SWING");
-        dimKnob (g, 660.0f, kKnobRow2, kSeqRing, 50.0f, "ACCENT");
         dimKnob (g, 740.0f, kKnobRow2, kSeqRing, 0.0f, "LOOP");
         dimPill (g, { 790.0f, kKnobRow2 - 11.0f, 66.0f, 22.0f }, "ROLL", {});
     }
@@ -195,8 +173,10 @@ const std::vector<HarmoniqhordPanel::KnobSpec>& HarmoniqhordPanel::knobSpecs()
         // Keyboard (later)
         { keyboardVolume, "KEY VOL.", 616.0f, yD, 2, 2 }, { keyboardOctave, "OCTAVE", 716.0f, yD, 2, 2 },
         { transpose,    "TRANSPOSE", 816.0f, yD, 2, 2 },
-        // Bass sequencer (milestone 4): Vary and Seed are live; the others are drawn dimmed in the artwork (they have no control yet)
+        // Bass sequencer (milestone 4): Vary, Seed, Prob, Gate and Accent are live; Swing and Loop are drawn dimmed in the artwork (no control yet)
         { bassVary,     "VARY",      580.0f, kKnobRow1, 0, 1, kSeqRing }, { bassSeed,     "SEED",     660.0f, kKnobRow1, 0, 1, kSeqRing },
+        { bassProb,     "PROB",     740.0f, kKnobRow1, 0, 1, kSeqRing }, { bassGate,     "GATE",     820.0f, kKnobRow1, 0, 1, kSeqRing },
+        { bassAccent,   "ACCENT",   660.0f, kKnobRow2, 0, 1, kSeqRing },
     };
     return specs;
 }
@@ -307,6 +287,25 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
         setup (directionBox, bassDirection, HqhParams::directionNames(), { 116, (int) kMenuY, 140, (int) kMenuH }, directionAtt);
         setup (scaleBox,     bassScale,     HqhParams::scaleNames(),     { 320, (int) kMenuY, 200, (int) kMenuH }, scaleAtt);
         setup (notesBox,     bassNotes,     HqhParams::bassNotesNames(), { 584, (int) kMenuY, 110, (int) kMenuH }, notesAtt);
+        setup (rootBox,      bassRoot,      HqhParams::bassRootNames(),  { 744, (int) kMenuY, 116, (int) kMenuH }, rootAtt);
+        // second slice: the 16 pattern buttons, Sequenced bass, and the four live step lanes (Pitch, Prob, Gate, Accent)
+        {
+            auto& pat = segs (bassPattern, HqhParams::bassPatternNames(), { 150, (int) kPatY, 380, (int) kPatH }, Kind::Grid, 0, 16);
+            seqParts.push_back (&pat);
+            const int w = (int) std::ceil (HqhSegments::naturalWidth ("SEQUENCED BASS", Kind::Option));
+            auto& on = segs (bassSeqOn, { "SEQUENCED BASS" }, { 690, (int) kPatY - 1, w, 26 }, Kind::Option);
+            seqParts.push_back (&on);
+            const int laneOf[4] = { hqh::LanePitch, hqh::LaneProb, hqh::LaneGate, hqh::LaneAccent };
+            const int rowOf[4] = { 0, 1, 3, 4 };
+            for (int i = 0; i < 4; ++i)
+            {
+                lanes[i] = std::make_unique<HqhLane> (proc, laneOf[i]);
+                lanes[i]->setTopLeftPosition ((int) kLaneX, (int) std::round (kLaneY + (float) rowOf[i] * kLanePitch));
+                lanes[i]->setComponentID (juce::String ("Lane ") + hqh::kSeqLaneNames[laneOf[i]]);
+                addAndMakeVisible (*lanes[i]);
+                seqParts.push_back (lanes[i].get());
+            }
+        }
     }
 
     updateTexts();
@@ -354,7 +353,8 @@ void HarmoniqhordPanel::applyLayout()
                              juce::roundToInt (k.ring * 2.0f), juce::roundToInt (k.ring * 2.0f));
         knobs[i]->setVisible (knobVisible (k, shown));
     }
-    for (auto* box : { &directionBox, &scaleBox, &notesBox }) box->setVisible (shown);
+    for (auto* box : { &directionBox, &scaleBox, &notesBox, &rootBox }) box->setVisible (shown);
+    for (auto* c : seqParts) c->setVisible (shown);
     seqToggle.setOn (shown);
     setSize (panelW, HqhStyle::panelHeightFor (shown));
     backdrop.setBounds (getLocalBounds());
@@ -431,7 +431,8 @@ juce::Array<juce::Rectangle<int>> HarmoniqhordPanel::liveAreas()
     a.add ({ 26, 198, 250, 30 });                                    // the chord name
     a.add ({ 14, (int) (kRowB + kKnobDy + kValueDy - 12), 540, 17 }); // Levels values
     a.add ({ 14, (int) (kRowC + kKnobDy + kValueDy - 12), 851, 17 }); // Tune values
-    a.add ({ 530, (int) (kKnobRow1 + 64.0f * kSeqRing / 31.0f - 12.0f), 180, 17 });     // Bass sequencer: Vary and Seed values (when shown)
+    a.add ({ 530, (int) (kKnobRow1 + 64.0f * kSeqRing / 31.0f - 12.0f), 340, 17 });     // Bass sequencer: Vary, Seed, Prob and Gate values (when shown)
+    a.add ({ 610, (int) (kKnobRow2 + 64.0f * kSeqRing / 31.0f - 12.0f), 100, 17 });     // Accent value
     return a;
 }
 
@@ -470,6 +471,12 @@ void HarmoniqhordPanel::timerCallback()
 
     const auto& specs = knobSpecs();
     const bool shown = proc.isSeqShown();
+    if (shown)
+        for (int i = 0; i < 4; ++i)
+        {
+            const int ls = lanes[i]->signature();
+            if (ls != laneSig[i]) { laneSig[i] = ls; lanes[i]->repaint(); }
+        }
     for (size_t i = 0; i < specs.size(); ++i)
         if ((i >= before.size() || before[i] != valueTexts[i]) && knobVisible (specs[i], shown))
             repaint ((int) specs[i].cx - 50, (int) (knobCy (specs[i], shown) + valueDy (specs[i]) - 12), 100, 17);
@@ -550,6 +557,8 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
         textIn (g, "DIRECTION", rowFont(), 34.0f, kMenuY + 15.0f, goldText(), juce::Justification::centredLeft);
         textIn (g, "SCALE", rowFont(), 272.0f, kMenuY + 15.0f, goldText(), juce::Justification::centredLeft);
         textIn (g, "NOTES", rowFont(), 536.0f, kMenuY + 15.0f, goldText(), juce::Justification::centredLeft);
+        textIn (g, "ROOT", rowFont(), 706.0f, kMenuY + 15.0f, goldText(), juce::Justification::centredLeft);
+        textIn (g, "PATTERN", rowFont(), 34.0f, kPatY + 14.0f, goldText(), juce::Justification::centredLeft);
         drawSeqLater (g);
     }
 

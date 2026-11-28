@@ -197,20 +197,50 @@ int bassStepIndex (long long k, int steps, const BassSettings& s)
     return directionStep (k, L, std::clamp (s.direction, 0, kNumDirections - 1), seedHash (std::clamp (s.seed, 0, kBassSeedMax)));
 }
 
+namespace
+{
+    // The note the step lanes give for lane step `i` (before Vary): the chance, the pitch, the gate and the strength of that step.
+    // The chance is drawn from the seed and the step count k, so it is the same on every play.
+    BassNote seqBase (const BassSettings& s, int i, long long k, int root, int rows, std::uint64_t key)
+    {
+        const int st = std::clamp (i, 0, kSeqSteps - 1);
+        BassNote n;
+        const double p = std::clamp ((double) s.seq.v[LaneProb][st] / 100.0 * std::clamp ((double) s.prob, 0.0, 1.0), 0.0, 1.0);
+        n.play = p >= 1.0 ? true : (p <= 0.0 ? false : unitRandom (key, 13, k) < p);
+        n.midi = seqPitchMidi (s.seq.v[LanePitch][st], root, rows, s.notes == BassNotesScale, s.scale, s.scaleRoot);
+        n.gate = seqGateSteps (s.seq.v[LaneGate][st], s.gateAmt);
+        n.level = seqLevel (s.seq.v[LaneAccent][st], s.accentAmt);
+        return n;
+    }
+
+    // Does lane step i have any chance of playing? (Vary looks ahead for the note that comes next; it ignores the dice.)
+    bool seqCanPlay (const BassSettings& s, int i)
+    {
+        const int st = std::clamp (i, 0, kSeqSteps - 1);
+        return (double) s.seq.v[LaneProb][st] * std::clamp ((double) s.prob, 0.0, 1.0) > 0.0;
+    }
+}
+
 BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const BassSettings& s)
 {
     const int L = std::clamp (d.steps, 1, kMaxSteps);
     const int idx = bassStepIndex (k, L, s);
-    const char letter = d.bass[idx];
+    const std::uint64_t key = mix64 ((std::uint64_t) std::clamp (s.seed, 0, kBassSeedMax) + 0x1234567ULL);
+    const int sroot = s.scaleRoot >= 0 ? s.scaleRoot % 12 : root;      // the root of the scale: the Root menu, or the chord's
     BassNote out;
-    out.play = letter != '.';
-    out.midi = kBassBase + root + (out.play ? bassOffsetOf (letter, rows) : 0);
+    if (s.seqOn)
+        out = seqBase (s, idx, k, root, rows, key);
+    else
+    {
+        const char letter = d.bass[idx];
+        out.play = letter != '.';
+        out.midi = kBassBase + root + (out.play ? bassOffsetOf (letter, rows) : 0);
+    }
 
     const double v = std::clamp ((double) s.vary, 0.0, 1.0);
     if (v <= 0.0) return out;
     if (posMod (k, L) == 0) return out;                          // the first slot of the bar is never touched
 
-    const std::uint64_t key = mix64 ((std::uint64_t) std::clamp (s.seed, 0, kBassSeedMax) + 0x1234567ULL);
     const double r = unitRandom (key, 11, k);                    // what happens
     const double u = unitRandom (key, 12, k);                    // which note, which way
     const bool useScale = s.notes == BassNotesScale;
@@ -223,7 +253,7 @@ BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const B
         else if (r < 0.60 * v)                                   // moved
         {
             if (useScale)
-                out.midi = stepInScale (scale, root, out.midi, u < 0.5 ? -1 : 1);
+                out.midi = stepInScale (scale, sroot, out.midi, u < 0.5 ? -1 : 1);
             else
             {
                 int pool[4];
@@ -245,10 +275,18 @@ BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const B
             int target = kBassBase + root;
             for (int j = 1; j <= L; ++j)
             {
-                const char nx = d.bass[bassStepIndex (k + j, L, s)];
-                if (nx != '.') { target = kBassBase + root + bassOffsetOf (nx, rows); break; }
+                const int ni = bassStepIndex (k + j, L, s);
+                if (s.seqOn)
+                {
+                    if (seqCanPlay (s, ni)) { target = seqBase (s, ni, k + j, root, rows, key).midi; break; }
+                }
+                else
+                {
+                    const char nx = d.bass[ni];
+                    if (nx != '.') { target = kBassBase + root + bassOffsetOf (nx, rows); break; }
+                }
             }
-            out.midi = stepInScale (scale, root, target, u < 0.5 ? -1 : 1);
+            out.midi = stepInScale (scale, sroot, target, u < 0.5 ? -1 : 1);
         }
         else
         {
@@ -257,6 +295,7 @@ BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const B
             out.midi = kBassBase + root + pool[std::min (n - 1, (int) (u * n))];
         }
         out.midi = fold (out.midi);
+        if (s.seqOn) { out.gate = 1.0f; out.level = seqPlainLevel (s.accentAmt); }     // an added note is one step long and plain
     }
     return out;
 }

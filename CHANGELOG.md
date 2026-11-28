@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0: milestone 4, second slice: the step lanes of the Bass sequencer (built, not yet tested in Logic)
+
+- **Sequenced bass** (new switch beside the pattern buttons). Off (the default) the bass is exactly the 0.4.0 bass. On, the auto
+  bass plays from four step lanes instead of the rhythm's own bass text: **Pitch, Prob, Gate, Accent**, 16 steps each,
+  values 0 to 100. Press a cell and move up or down to set its height; drag sideways to paint across cells; double-click a
+  cell to put it back. Steps beyond the rhythm's bar length (12 or 8) are drawn fainter; the step the bass is on is outlined.
+- **16 patterns** (buttons 1 to 16): each has its own four lanes. The pattern button chosen is the pattern that plays (a control,
+  so it can be automated); the lane values are saved with the project but are not controls. The four starting shapes repeat
+  four times.
+- **Pitch** picks from the chord's notes over two octaves (the root at 0, the octave at 50, two octaves up at 100); with Notes =
+  Chord + scale it picks from the scale's notes. **Root** (new menu) sets the scale's root in scale mode (Follows chord by
+  default); in Chord only mode the bass always follows the chord. **Prob** lane x **Prob** knob = the chance a step plays
+  (decided by the Seed and the step count, so it is the same on every play). **Gate** lane x **Gate** knob = note length (a
+  fraction of two steps, kept between 0.1 and 4 steps). **Accent** lane x **Accent** knob = how much louder an accented step is.
+- Direction, Vary, Notes, Scale and Seed work on top of the lanes. Added notes (Vary) are one step long and plain.
+- **Six new controls** at the end of the list (the 41 old ids unchanged; version 3): `bassSeqOn`, `bassRoot`, `bassPattern`,
+  `bassProb`, `bassGate`, `bassAccent`. An older project opens with Sequenced bass off, Prob 100%, Gate and Accent at centre and the starting patterns.
+- Still dimmed artwork: Chain, Ratchet / Octave / Condition lanes, Reverse / Inverse / Transpose / Mutate, Swing, Loop, Roll.
+- Hidden panel (BASS SEQ off): unchanged from 0.3.0.
+- Engine self-test and plugin-layer check: both pass (see the CI run). New goldens `check/golden/layout-0.5.0.txt` (47 controls)
+  and `params-3.txt`, written by hand.
+
 ## 0.4.0: milestone 4, first slice: the Bass sequencer section (tested in Logic on both Macs, 2026-11-27: works)
 
 - **New BASS SEQ switch** in the header shows or hides a new section above Rhythm. Shown (the default for a new instance),
