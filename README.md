@@ -19,6 +19,8 @@ Loop, Roll.
 **Version 0.7.0 (milestone 4, fourth slice: Chain works; the dimmed Swing, Loop, Roll and Keyboard parts are taken off the panel; the
 lane cells are taller with bigger text) was tested in Logic on both Macs on 2026-11-28 and works** (Intel CPU about 10% or less). The Bass sequencer section is now complete as planned
 (Swing, Loop and Roll will not be built).
+**Version 1.0.0 (final layout: Rhythm across the full width, every knob on one column grid, the Bass sequencer's five knobs in
+two even rows) was checked in Logic on 2026-11-28 and looks right. HarmoniQhord is finished.** No sound or behaviour changes from 0.7.0.
 
 ## Playing it
 

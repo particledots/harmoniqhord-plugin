@@ -17,12 +17,12 @@ namespace
     // The Bass sequencer section (milestone 4). Its frame sits where Rhythm sat; Rhythm moves down by seqExtra.
     constexpr float kSeqY = kRowD, kSeqH = 326.0f;
     constexpr float kSeqDy = (float) HqhStyle::seqExtra;
-    constexpr float kSeqRing = 25.0f;                     // the section's knobs are a little smaller than the others
     constexpr float kMenuY = kSeqY + 48.0f, kMenuH = 22.0f;       // the row of menus
     constexpr float kPatY = kSeqY + 21.0f, kPatH = 20.0f;         // the row of pattern buttons (later)
     constexpr float kLaneHeadY = kSeqY + 85.0f, kLaneY = kSeqY + 93.0f, kLanePitch = 25.5f, kLaneH = 21.0f;
     constexpr float kLaneX = 92.0f, kStepPitch = 26.6f, kStepW = 24.0f;
-    constexpr float kKnobRow1 = kSeqY + 120.0f, kKnobRow2 = kKnobRow1 + 84.0f;
+    constexpr float kKnobRow1 = kSeqY + 123.5f, kKnobRow2 = kKnobRow1 + 120.0f;   // two rows of knobs, centred on the lanes
+    constexpr float kColA = 602.0f, kColB = 708.0f, kColC = 814.0f;              // the right-hand knob columns (as in Tune the voice)
 
     juce::StringArray upperNames (juce::StringArray a) { for (auto& s : a) s = s.toUpperCase(); return a; }
     const juce::Font& capsFont() { static const juce::Font f = font (11.0f, false, 2.0f); return f; }
@@ -66,7 +66,7 @@ namespace
 const std::vector<HarmoniqhordPanel::KnobSpec>& HarmoniqhordPanel::knobSpecs()
 {
     using namespace HqhParams;
-    const float yB = kRowB + kKnobDy, yC = kRowC + kKnobDy, yD = kRowD + 55.0f;
+    const float yB = kRowB + kKnobDy, yC = kRowC + kKnobDy, yD = kRowD + 56.0f;
     static const std::vector<KnobSpec> specs = {
         // Levels
         { volume,       "VOLUME",    62.0f,  yB, 0 }, { voice1Level, "VOICE 1",  162.0f, yB, 0 },
@@ -78,12 +78,13 @@ const std::vector<HarmoniqhordPanel::KnobSpec>& HarmoniqhordPanel::knobSpecs()
         { decayTilt,    "DECAY TILT", 496.0f, yC, 0 }, { plateSmear,   "SMEAR",   602.0f, yC, 0 },
         { velocity,     "VELOCITY",  708.0f, yC, 0 }, { plateOctave, "PLATE OCT.", 814.0f, yC, 0 },
         // Rhythm (cy is its place with the Bass sequencer hidden)
-        { rhythmVolume, "RHYTHM",    380.0f, yD, 0, 2 }, { tempo,       "TEMPO",    448.0f, yD, 0, 2 },
-        { bassVolume,   "BASS",      516.0f, yD, 0, 2 },
+        { rhythmVolume, "RHYTHM",    kColA, yD, 0, 2 }, { tempo,       "TEMPO",    kColB, yD, 0, 2 },
+        { bassVolume,   "BASS",      kColC, yD, 0, 2 },
         // Bass sequencer (milestone 4): Vary, Seed, Prob, Gate and Accent are live; (Swing, Loop and Roll were taken off the panel for good in 0.7.0)
-        { bassVary,     "VARY",      580.0f, kKnobRow1, 0, 1, kSeqRing }, { bassSeed,     "SEED",     660.0f, kKnobRow1, 0, 1, kSeqRing },
-        { bassProb,     "PROB",     740.0f, kKnobRow1, 0, 1, kSeqRing }, { bassGate,     "GATE",     820.0f, kKnobRow1, 0, 1, kSeqRing },
-        { bassAccent,   "ACCENT",   660.0f, kKnobRow2, 0, 1, kSeqRing },
+        // two on top (what the line does), three below (how the lanes are shaped), on the same columns as the knobs above and below
+        { bassVary,     "VARY",     (kColA + kColB) * 0.5f, kKnobRow1, 0, 1 }, { bassSeed, "SEED", (kColB + kColC) * 0.5f, kKnobRow1, 0, 1 },
+        { bassProb,     "PROB",     kColA, kKnobRow2, 0, 1 }, { bassGate, "GATE", kColB, kKnobRow2, 0, 1 },
+        { bassAccent,   "ACCENT",   kColC, kKnobRow2, 0, 1 },
     };
     return specs;
 }
@@ -159,23 +160,27 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
             *dynamic_cast<juce::RangedAudioParameter*> (proc.getValueTreeState().getParameter (rhythm27)),
             *dynamic_cast<juce::RangedAudioParameter*> (proc.getValueTreeState().getParameter (rhythm27b)),
             upperNames (HqhParams::rhythm27Names()), 3);
-        picker27->setBounds (30, 514, 300, 48);
+        picker27->setBounds (30, 516, 510, 48);
         picker27->setComponentID (rhythm27);
         addChildComponent (*picker27);
         lowParts.push_back ({ picker27.get(), picker27->getBounds() });
-        lowParts.push_back ({ &segs (rhythm84, upperNames (HqhParams::rhythm84Names()), { 30, 514, 300, 48 }, Kind::Grid, 0, 5), { 30, 514, 300, 48 } });
+        lowParts.push_back ({ &segs (rhythm84, upperNames (HqhParams::rhythm84Names()), { 30, 516, 510, 48 }, Kind::Grid, 0, 5), { 30, 516, 510, 48 } });
         {
-            const juce::Rectangle<int> r (30, 570, (int) std::ceil (HqhSegments::naturalWidth ("START / STOP", Kind::Round)), 34);
+            // one row: START / STOP at the left, the three options spread evenly to the right edge of the buttons (x 540)
+            const int runW = (int) std::ceil (HqhSegments::naturalWidth ("START / STOP", Kind::Round));
+            const juce::Rectangle<int> r (30, 583, runW, 34);
             lowParts.push_back ({ &segs (rhythmRun, { "START / STOP" }, r, Kind::Round), r });
-        }
-        float x = 30.0f;
-        const struct { const char* id; const char* label; } opts[3] = { { syncStart, "SYNC START" }, { autoBass, "AUTO BASS" }, { tempoSync, "HOST TEMPO" } };
-        for (const auto& o : opts)
-        {
-            const int w = (int) std::ceil (HqhSegments::naturalWidth (o.label, Kind::Option));
-            const juce::Rectangle<int> r ((int) x, 610, w, 26);
-            lowParts.push_back ({ &segs (o.id, { o.label }, r, Kind::Option), r });
-            x += (float) w + 14.0f;
+            const struct { const char* id; const char* label; } opts[3] = { { syncStart, "SYNC START" }, { autoBass, "AUTO BASS" }, { tempoSync, "HOST TEMPO" } };
+            int ws[3], total = 0;
+            for (int i = 0; i < 3; ++i) { ws[i] = (int) std::ceil (HqhSegments::naturalWidth (opts[i].label, Kind::Option)); total += ws[i]; }
+            const float left = 30.0f + (float) runW, gap = (540.0f - left - (float) total) / 3.0f;
+            float x = left + gap;
+            for (int i = 0; i < 3; ++i)
+            {
+                const juce::Rectangle<int> o ((int) std::round (x), 587, ws[i], 26);
+                lowParts.push_back ({ &segs (opts[i].id, { opts[i].label }, o, Kind::Option), o });
+                x += (float) ws[i] + gap;
+            }
         }
     }
 
@@ -200,7 +205,7 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
             auto& pat = segs (bassPattern, HqhParams::bassPatternNames(), { 150, (int) kPatY, 380, (int) kPatH }, Kind::Grid, 0, 16);
             seqParts.push_back (&pat);
             const int w = (int) std::ceil (HqhSegments::naturalWidth ("SEQUENCED BASS", Kind::Option));
-            auto& on = segs (bassSeqOn, { "SEQUENCED BASS" }, { 690, (int) kPatY - 1, w, 26 }, Kind::Option);
+            auto& on = segs (bassSeqOn, { "SEQUENCED BASS" }, { 860 - w, (int) kPatY - 1, w, 26 }, Kind::Option);
             seqParts.push_back (&on);
             const int rowOf[hqh::kSeqLanes] = { 0, 1, 3, 4, 2, 5, 6 };          // the order down the panel: Pitch, Prob, Ratch, Gate, Accent, Oct, Cond
             for (int i = 0; i < hqh::kSeqLanes; ++i)
@@ -212,7 +217,8 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
                 seqParts.push_back (lanes[i].get());
             }
             // the edit buttons: each acts once, on the chosen pattern; Undo takes back the last one
-            const float bx[4] = { 92.0f, 176.0f, 260.0f, 360.0f }, bw[4] = { 78.0f, 78.0f, 94.0f, 78.0f };
+            const float bw[5] = { 78.0f, 78.0f, 94.0f, 78.0f, 64.0f };
+            float bx[5]; { const float gap = (515.0f - 92.0f - 392.0f) / 4.0f; float x = 92.0f; for (int i = 0; i < 5; ++i) { bx[i] = x; x += bw[i] + gap; } }
             const int by = (int) std::round (kLaneY + 8.0f * kLanePitch + 4.0f);
             auto place = [&] (std::unique_ptr<HqhButton>& b, const char* name, float x, float w)
             {
@@ -229,14 +235,14 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
                 editButtons[i]->onPress = [this, i] { proc.applySeqEdit (i); editButtons[i]->flash(); };
             }
             // Chain: the on / off switch and the order in the pattern row, and one cell per pattern (its bars) as the row under the lanes
-            chainToggle.setBounds (538, (int) kPatY - 1, 82, 22);
+            chainToggle.setBounds (548, (int) kPatY - 1, 82, 22);
             chainToggle.setComponentID ("Chain");
             chainToggle.setOn (proc.isChainOn());
             chainToggle.onChange = [this] (bool on) { proc.setChainOn (on); };
             addAndMakeVisible (chainToggle);
             seqParts.push_back (&chainToggle);
             chainReadout = std::make_unique<HqhChainReadout> (proc);
-            chainReadout->setBounds (624, (int) kPatY - 1, 62, 22);
+            chainReadout->setBounds (636, (int) kPatY - 1, 72, 22);
             chainReadout->setComponentID ("Chain order");
             addAndMakeVisible (*chainReadout);
             seqParts.push_back (chainReadout.get());
@@ -245,7 +251,7 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
             chainRow->setComponentID ("Chain plays");
             addAndMakeVisible (*chainRow);
             seqParts.push_back (chainRow.get());
-            place (undoButton, "UNDO", 450.0f, 64.0f);
+            place (undoButton, "UNDO", bx[4], bw[4]);
             undoButton->onPress = [this] { proc.undoSeqEdit(); undoButton->flash(); };
             undoButton->setEnabled (false);
         }
@@ -374,8 +380,8 @@ juce::Array<juce::Rectangle<int>> HarmoniqhordPanel::liveAreas()
     a.add ({ 26, 198, 250, 30 });                                    // the chord name
     a.add ({ 14, (int) (kRowB + kKnobDy + kValueDy - 12), 540, 17 }); // Levels values
     a.add ({ 14, (int) (kRowC + kKnobDy + kValueDy - 12), 851, 17 }); // Tune values
-    a.add ({ 530, (int) (kKnobRow1 + 64.0f * kSeqRing / 31.0f - 12.0f), 340, 17 });     // Bass sequencer: Vary, Seed, Prob and Gate values (when shown)
-    a.add ({ 610, (int) (kKnobRow2 + 64.0f * kSeqRing / 31.0f - 12.0f), 100, 17 });     // Accent value
+    a.add ({ 550, (int) (kKnobRow1 + kValueDy - 12.0f), 316, 17 });     // Bass sequencer: Vary and Seed values (when shown)
+    a.add ({ 550, (int) (kKnobRow2 + kValueDy - 12.0f), 316, 17 });     // Prob, Gate and Accent values
     return a;
 }
 
@@ -460,7 +466,7 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
         { kRightX, kRowB, kRightW, kRowKnobH, "PLAY OPTIONS", false, true },
         { kLeftX,  kRowC, 851.0f,  kRowKnobH, "TUNE THE VOICE", false, true },
         { kLeftX,  kSeqY, 851.0f,  kSeqH,     "BASS SEQUENCER", false, shown },
-        { kLeftX,  kRowD + dy, kLeftW,  kRowDH,    "RHYTHM", false, true },
+        { kLeftX,  kRowD + dy, 851.0f,  kRowDH,    "RHYTHM", false, true },
     };
     for (const auto& f : frames)
     {
