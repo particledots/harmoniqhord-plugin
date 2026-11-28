@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0: milestone 4, fourth slice: Chain, and a cleaner panel (waiting for a test in Logic)
+## 0.7.0: milestone 4, fourth slice: Chain, and a cleaner panel (tested in Logic on both Macs, 2026-11-28: works)
 
 - **Chain works.** Switch CHAIN on (beside the pattern buttons) and the patterns play one after another by themselves. A new row under
   the lanes, also called CHAIN, has one cell per pattern (1 to 16): click a cell to give that pattern more bars (1x to 8x; "-" = left out),
@@ -20,6 +20,7 @@
 - No new controls; the 47 ids are unchanged. Hidden panel (BASS SEQ off): the controls sit where they sat in 0.3.0, except that the empty
   Keyboard frame is gone.
 - Engine self-test: 1497 checks. Plugin-layer check: 369 checks (run locally and in CI).
+- Tested: M4 Mac mini: chain order, walk, outline, off, larger cells, save and reopen all pass. Intel Mac: CPU about 10% or less.
 
 ## 0.6.0: milestone 4, third slice: Ratch, Oct and Cond lanes, edit buttons (tested in Logic on both Macs, 2026-11-28: works)
 
