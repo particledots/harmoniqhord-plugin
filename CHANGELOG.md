@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0: milestone 3, the 27 chord mode (built; not yet tested in Logic)
+
+- **"27 chord" is live** (the header switch; the "M3" tag is gone). Changing mode fades everything out in 5 ms first.
+- **Plate**: 12 bars instead of 13; the top bar is drawn faint and does nothing (MIDI C4 too). Loudness from the OM-27
+  schematic's four output resistors (33K, 24K, 18K, 10K) in groups of three bars. [V-schematic]
+- **Chords**: nine roots (Eb Bb F C G D A E B) x Major / Minor / 7th = 27 buttons; Db, Ab and F# are drawn faint and do
+  nothing (MIDI root keys too). One type at a time: Shift-click does not add a row; row keys held together give the 7th (then
+  Minor). A chord is always three notes (the "Chord notes" choice is dimmed). [V-schematic, one-type rule I]
+- **Chord memory** (the Chord hold control): a chord press latches the organ, so it keeps sounding after you let go, until
+  Instant off, or until Chord hold is switched off. With Chord hold off the chord sounds only while held. [V-manual]
+- **One voice**: Voice 1 and its vibrato are dimmed and silent; Voice 2 is labelled HARP. [V-manual: "harp"; the harp being
+  the plain voice is I]
+- **Six rhythms, any two together**: Rock, Waltz, Slow Rock, Latin, Fox Trot, Swing (original patterns, plain text data in
+  `RhythmPatterns.h`). Click a button to add it as the second rhythm; click a lit one to lift it; one always stays on.
+  Two rhythms share one clock and each loops at its own length (Rock with Waltz meets again every 48 steps); both sets of
+  drums sound, the bass and organ stabs follow the first. A host lock works over the whole cycle. [V-manual: six, any two;
+  the way two are combined is I]
+- **Unchanged on purpose**: the touch circuit's behaviour (the OM-27 drawing shows a different circuit around the gates, but
+  its effect cannot be read from the scan) and what the Auto Bass Chord switch does (the manual's wording is unclear): both
+  stay as in the 84 mode.
+- No control was added: the 36 ids, order, ranges and menus are exactly those of 0.1.0 (`check/golden`).
+- Engine self-test: 1334 checks. Plugin-layer check: 250 checks.
+
 ## 0.2.0: milestone 2 (built; not yet tested in Logic)
 
 - **Rhythm section is live**: ten rhythm buttons, Start / stop, Sync start (waits for the next chord press), Auto bass

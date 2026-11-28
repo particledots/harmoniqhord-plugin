@@ -7,9 +7,8 @@ only; nothing is ported (the original is analog with a closed-ROM microcontrolle
 
 In Logic: **AU Instruments > particledots > HarmoniQhord** (put it on a software instrument track).
 
-Status: **milestone 2 (0.2.0) built: the rhythm section, host tempo sync and the plate loudness fix; waiting for the Logic
-test.** Milestone 1 (0.1.0) was tested in Logic on both Macs. Milestone 3 (27 chord mode) comes later and is already
-reserved in the control list.
+Status: **milestone 3 (0.3.0) built: the 27 chord mode; waiting for the Logic test.** Milestones 1 and 2 (0.1.0, 0.2.0) were
+tested in Logic on both Macs.
 
 ## Playing it
 
@@ -25,6 +24,8 @@ reserved in the control list.
 
 Logic's note names: middle C = C3 = MIDI 60.
 
+In the **27 chord mode** (header switch) the rules change as described in "The 27 chord mode" below.
+
 ## The controls
 
 Levels: Volume, Voice 1 (the wavy voice), Voice 2, Sustain, Chord (the organ). Tune the voice: Tuning, Brightness,
@@ -36,7 +37,23 @@ Rhythm: ten rhythm buttons (Rock 1, Rock 2, Disco, Latin, Country, March, Tango,
 start, Auto bass, Rhythm vol, Bass vol, Tempo, Follow host tempo. Start / stop is not saved with the project (a project never
 opens with the drums running).
 
-Dimmed on the panel, reserved in the control list: Keyboard and Transpose (later), 27 chord (milestone 3).
+Dimmed on the panel, reserved in the control list: Keyboard and Transpose (later).
+
+## The 27 chord mode
+
+Labels as in "Labels used in the design notes" below; [V-schematic] = read by eye from the OM-27 service schematic.
+
+| What | In the 27 mode |
+|---|---|
+| Plate | 12 bars (four octaves of three notes, no top root); the 13th bar is faint and does nothing. Loudness from the four output resistors, 33K / 24K / 18K / 10K, in groups of three bars. [V-schematic] |
+| Chords | Nine roots, Eb Bb F C G D A E B, in three rows Major / Minor / 7th. Db, Ab, F# are faint and do nothing. A 7th button puts the 7th in the place of the 5th, so every chord has three notes (the "Chord notes" choice is dimmed). [V-schematic] |
+| One type at a time | The manual does not say what two buttons together do. Here Shift-click does not add a row, and row keys held together give the 7th (then Minor). [I] |
+| Chord memory | The Chord hold control. On: a chord press keeps the organ sounding after you let go, until Instant off (or Chord hold is switched off). Off: only while held. [V-manual] |
+| Voice | One voice, the harp: Voice 1 and its vibrato are dimmed and silent; Voice 2 is labelled HARP. That the harp is the plain voice is [I]. |
+| Rhythm | Six buttons, any two together: Rock, Waltz, Slow Rock, Latin, Fox Trot, Swing. [V-manual] Two share one clock and each loops at its own length (Rock with Waltz meets again every 48 steps); both sets of drums sound, the bass and the organ stabs follow the first rhythm. [I] |
+| Not changed | The touch circuit's behaviour and the Auto Bass Chord switch: the drawing and the manual do not settle them, so they behave as in the 84 mode. |
+
+The six patterns are original (plain text in `engine/include/harmoniqhord/RhythmPatterns.h`), like the ten of the 84 mode.
 
 ## The rhythm patterns
 

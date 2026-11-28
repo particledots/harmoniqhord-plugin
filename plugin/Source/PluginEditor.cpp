@@ -83,10 +83,7 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
     addAndMakeVisible (backdrop);
 
     // Header: mode and Zoom
-    {
-        auto& m = segs (mode, { "84 CHORD", "27 CHORD" }, { 22, 14, 190, 22 }, Kind::Pill);
-        m.setDimmedCell (1, "M3");
-    }
+    segs (mode, { "84 CHORD", "27 CHORD" }, { 22, 14, 190, 22 }, Kind::Pill);
     for (int i = 0; i < HarmoniqhordAudioProcessor::kNumZooms; ++i)
         zoomMenu.addItem ("ZOOM " + juce::String (juce::roundToInt (HarmoniqhordAudioProcessor::kZooms[i] * 100.0f)) + "%", i + 1);
     zoomMenu.setSelectedId (proc.getZoom() + 1, juce::dontSendNotification);
@@ -122,8 +119,15 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
     segs (chordNotes, { "3 notes", "All chord notes" },                   { 690, 292, 170, 30 }, Kind::List);
     segs (quality,    { "Normal 2x", "High 4x" },                        { 690, 324, 170, 30 }, Kind::List);
 
-    // Rhythm (live since milestone 2)
+    // Rhythm (live since milestone 2; the 27 mode's six buttons since milestone 3 take the place of the ten)
     {
+        picker27 = std::make_unique<HqhRhythmPicker27> (
+            *dynamic_cast<juce::RangedAudioParameter*> (proc.getValueTreeState().getParameter (rhythm27)),
+            *dynamic_cast<juce::RangedAudioParameter*> (proc.getValueTreeState().getParameter (rhythm27b)),
+            upperNames (HqhParams::rhythm27Names()), 3);
+        picker27->setBounds (30, 514, 300, 48);
+        picker27->setComponentID (rhythm27);
+        addChildComponent (*picker27);
         segs (rhythm84, upperNames (HqhParams::rhythm84Names()), { 30, 514, 300, 48 }, Kind::Grid, 0, 5);
         segs (rhythmRun, { "START / STOP" }, { 30, 570, (int) std::ceil (HqhSegments::naturalWidth ("START / STOP", Kind::Round)), 34 }, Kind::Round);
         float x = 30.0f;
@@ -137,6 +141,7 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
     }
 
     updateTexts();
+    applyMode();
     startTimerHz (30);
 }
 
@@ -144,6 +149,40 @@ HarmoniqhordPanel::~HarmoniqhordPanel()
 {
     stopTimer();
     setLookAndFeel (nullptr);
+}
+
+// What does nothing in the 27 mode: the OM-27 has one voice (the harp), so Voice 1 and its vibrato are not there, and it plays
+// three-note chords only (no "Chord notes" choice).
+bool HarmoniqhordPanel::dimmedIn27 (const juce::String& id)
+{
+    return id == HqhParams::voice1Level || id == HqhParams::vibratoRate || id == HqhParams::vibratoDepth || id == HqhParams::chordNotes;
+}
+
+bool HarmoniqhordPanel::knobDimmed (const KnobSpec& k) const
+{
+    return k.dim != 0 || (proc.isMode27() && dimmedIn27 (k.id));
+}
+
+void HarmoniqhordPanel::applyMode()
+{
+    const bool m27 = proc.isMode27();
+    lastMode27 = m27 ? 1 : 0;
+    const auto& specs = knobSpecs();
+    for (size_t i = 0; i < specs.size() && i < knobs.size(); ++i)
+    {
+        const bool d = knobDimmed (specs[i]);
+        knobs[i]->setEnabled (! d);
+        knobs[i]->setAlpha (d ? dimAlpha : 1.0f);
+    }
+    for (auto& s : segments)
+    {
+        const auto id = s->getComponentID();
+        if (id == HqhParams::rhythm84) s->setVisible (! m27);
+        if (dimmedIn27 (id)) { s->setEnabled (! m27); s->setAlpha (m27 ? dimAlpha : 1.0f); }
+    }
+    if (picker27 != nullptr) picker27->setVisible (m27);
+    backdrop.repaint();
+    repaint();
 }
 
 HqhKnob& HarmoniqhordPanel::knob (const KnobSpec& k)
@@ -196,8 +235,20 @@ juce::Array<juce::Rectangle<int>> HarmoniqhordPanel::liveAreas()
     return a;
 }
 
+void HarmoniqhordPanel::syncMode()
+{
+    if ((proc.isMode27() ? 1 : 0) != lastMode27)
+    {
+        applyMode();
+        grid.repaint();
+        plate.repaint();
+        lastPlateSig = plate.signature();
+    }
+}
+
 void HarmoniqhordPanel::timerCallback()
 {
+    syncMode();
     const auto c = proc.getChord();
     const int packed = c.root | (c.rows << 4);
     const bool held = proc.isChordHeld();
@@ -270,9 +321,10 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
     node (g, kLeftX + kLeftW, kRowB + kKnobDy);
 
     // Knob arcs and names
+    const bool m27 = proc.isMode27();
     for (const auto& k : knobSpecs())
     {
-        const float a = k.dim ? dimAlpha : 1.0f;
+        const float a = knobDimmed (k) ? dimAlpha : 1.0f;
         juce::Path arc;
         arc.addCentredArc (k.cx, k.cy, kRing, kRing, 0.0f, juce::degreesToRadians (-135.0f), juce::degreesToRadians (135.0f), true);
         g.setColour (gold().withAlpha (a));
@@ -280,14 +332,16 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
         const float d = kRing * 0.70710678f;
         g.fillEllipse (k.cx - d - 1.8f, k.cy + d - 1.8f, 3.6f, 3.6f);
         g.fillEllipse (k.cx + d - 1.8f, k.cy + d - 1.8f, 3.6f, 3.6f);
-        textIn (g, k.name, capsFont(), k.cx, k.cy + kNameDy, text().withAlpha (a), juce::Justification::centred);
+        // in the 27 mode Voice 2 is the OM-27's one voice, the harp
+        const juce::String name = (m27 && juce::String (k.id) == HqhParams::voice2Level) ? juce::String ("HARP") : juce::String (k.name);
+        textIn (g, name, capsFont(), k.cx, k.cy + kNameDy, text().withAlpha (a), juce::Justification::centred);
     }
 
     // Row titles of the play options
     const float lists[3] = { 260.0f, 292.0f, 324.0f };
     const char* names[3] = { "HELD NOTE", "CHORD NOTES", "QUALITY" };
     for (int i = 0; i < 3; ++i)
-        textIn (g, names[i], rowFont(), 582.0f, lists[i] + 19.0f, goldText(), juce::Justification::centredLeft);
+        textIn (g, names[i], rowFont(), 582.0f, lists[i] + 19.0f, (m27 && i == 1) ? goldText().withAlpha (dimAlpha) : goldText(), juce::Justification::centredLeft);
 }
 
 // ------------------------------------------------------------------------------------------------ live drawing
@@ -298,7 +352,7 @@ void HarmoniqhordPanel::paintOverChildren (juce::Graphics& g)
     const auto clip = g.getClipBounds();
     for (size_t i = 0; i < specs.size() && i < valueTexts.size(); ++i)
         if (clip.intersects (juce::Rectangle<int> ((int) specs[i].cx - 50, (int) (specs[i].cy + kValueDy - 12), 100, 17)))
-            textAt (g, valueTexts[i], specs[i].cx, specs[i].cy + kValueDy, muted().withAlpha (specs[i].dim ? dimAlpha : 1.0f), 11.0f);
+            textAt (g, valueTexts[i], specs[i].cx, specs[i].cy + kValueDy, muted().withAlpha (knobDimmed (specs[i]) ? dimAlpha : 1.0f), 11.0f);
 
     if (clip.intersects (juce::Rectangle<int> (26, 198, 250, 30)))
         textIn (g, chordName, serifFont (20.0f, 1.0f), 30.0f, 220.0f, text(), juce::Justification::centredLeft);

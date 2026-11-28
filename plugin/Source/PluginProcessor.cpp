@@ -19,6 +19,7 @@ HarmoniqhordAudioProcessor::HarmoniqhordAudioProcessor()
     pVelocity = p (velocity); pOctave = p (plateOctave); pTilt = p (decayTilt); pSmear = p (plateSmear);
     pVibRate = p (vibratoRate); pVibDepth = p (vibratoDepth); pBright = p (brightness); pChordNotes = p (chordNotes);
     pQuality = p (quality);
+    pMode = p (mode); pRhythm27 = p (rhythm27); pRhythm27b = p (rhythm27b);
     pRhythmVol = p (rhythmVolume); pTempo = p (tempo); pTempoSync = p (tempoSync); pRhythm84 = p (rhythm84);
     pRun = p (rhythmRun); pSyncStart = p (syncStart); pAutoBass = p (autoBass); pBassVol = p (bassVolume);
     engine.setParams (readParams());
@@ -34,6 +35,7 @@ hqh::Params HarmoniqhordAudioProcessor::readParams() const
     P.sustain = f (pSustain); P.chordVolume = f (pChordVol); P.velocity = f (pVelocity); P.decayTilt = f (pTilt);
     P.smear = f (pSmear); P.vibratoRate = f (pVibRate); P.vibratoDepth = f (pVibDepth); P.brightness = f (pBright);
     P.rhythmVolume = f (pRhythmVol); P.bassVolume = f (pBassVol);
+    P.mode27 = i (pMode) == 1 ? 1 : 0;
     P.heldNote = i (pHeld); P.plateOctave = i (pOctave); P.chordNotes = i (pChordNotes); P.quality = i (pQuality);
     return P;
 }
@@ -51,6 +53,7 @@ void HarmoniqhordAudioProcessor::prepareToPlay (double sampleRate, int)
     engine.prepare (sampleRate);                     // allocates here, never on the audio thread
     engine.snapSmoothers();
     lastParamChord = -1;                              // the controls' chord is read at the first block
+    lastModeSeen = -1;
     rowKeys = 0;
     rootCount = 0;
     guiChordIsDown = false;
@@ -81,7 +84,14 @@ void HarmoniqhordAudioProcessor::updateRhythm()
     hostBpmShown.store (haveTempo ? (float) hostBpm : 0.0f, std::memory_order_relaxed);
 
     hqh::RhythmSettings s;
-    s.pattern = juce::jlimit (0, hqh::kNumRhythms84 - 1, juce::roundToInt (pRhythm84->load()));
+    s.mode27 = isMode27();
+    if (s.mode27)
+    {
+        s.pattern = juce::jlimit (0, hqh::kNumRhythms27 - 1, juce::roundToInt (pRhythm27->load()));
+        s.pattern2 = juce::jlimit (0, hqh::kNumRhythms27, juce::roundToInt (pRhythm27b->load())) - 1;      // 0 = None
+    }
+    else
+        s.pattern = juce::jlimit (0, hqh::kNumRhythms84 - 1, juce::roundToInt (pRhythm84->load()));
     s.run = pRun->load() > 0.5f;
     s.syncStart = pSyncStart->load() > 0.5f;
     s.autoBass = pAutoBass->load() > 0.5f;
@@ -96,6 +106,11 @@ void HarmoniqhordAudioProcessor::setEffectiveChord (int root, int rows)
 {
     root = ((root % 12) + 12) % 12;
     rows = hqh::normaliseRows (rows);
+    if (isMode27())
+    {
+        if (! hqh::root27Available (root)) return;       // the OM-27 has no such button: nothing changes
+        rows = hqh::single27 (rows);                      // one button type at a time
+    }
     chordPacked.store (root | (rows << 4));
     engine.setChord (root, rows);
 }
@@ -126,6 +141,11 @@ void HarmoniqhordAudioProcessor::guiChordDown (int root, int rows)
 {
     root = ((root % 12) + 12) % 12;
     rows = hqh::normaliseRows (rows);
+    if (isMode27())
+    {
+        if (! hqh::root27Available (root)) return;
+        rows = hqh::single27 (rows);
+    }
     chordPacked.store (root | (rows << 4));                    // the panel shows it at once
     auto set = [this] (const char* id, float v)
     {
@@ -178,6 +198,7 @@ void HarmoniqhordAudioProcessor::midiNoteOn (int note, float velocity)
     else if (note >= kRootFirst && note <= kRootLast)
     {
         const int root = note - kRootFirst;
+        if (isMode27() && ! hqh::root27Available (root)) return;   // no such button on the OM-27
         for (int i = 0; i < rootCount; ++i)                       // pressed again without a release: move it to the top
             if (rootStack[i] == root) { for (int j = i; j + 1 < rootCount; ++j) rootStack[j] = rootStack[j + 1]; --rootCount; break; }
         rootStack[rootCount++] = root;
@@ -248,6 +269,20 @@ void HarmoniqhordAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (buffer.getNumChannels() == 0 || numSamples == 0) { midi.clear(); return; }
 
     engine.setParams (readParams());
+
+    // A change of mode: the chord is read again in the new mode's terms (nine roots and one type at a time in the 27 mode).
+    {
+        const int m = isMode27() ? 1 : 0;
+        if (m != lastModeSeen)
+        {
+            if (lastModeSeen != -1)
+            {
+                const auto c = getChord();
+                setEffectiveChord (c.root, c.rows);
+            }
+            lastModeSeen = m;
+        }
+    }
 
     // The chord controls (automation, a loaded project, the panel): when they change, the plate follows them.
     {

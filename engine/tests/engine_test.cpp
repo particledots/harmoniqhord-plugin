@@ -19,6 +19,9 @@
 //  13. Rhythm (milestone 2): the ten patterns as data, the step clock (tempo, shuffle, pattern changes, start and stop), the lock
 //      to a host's position (alignment, loop jumps, host stop), Sync start, the auto bass, the organ stabs, and the sound that
 //      comes out (finite, bounded, silent after stop, Instant off, volumes).
+//  14. The 27-chord mode (milestone 3): the six rhythms as data, nine roots and three types, 12 bars with the 13th silent, the
+//      measured pitch of every bar, one voice, chord memory that latches the organ, the fade when the mode changes, two
+//      rhythms together (the common cycle, bass from the first, a host lock over the cycle), and the 60 s fuzz with mode flips.
 
 #include "harmoniqhord/Chords.h"
 #include "harmoniqhord/Engine.h"
@@ -473,18 +476,24 @@ static void testFuzz()
         while (done < total)
         {
             const int n = std::uniform_int_distribution<int> (1, 512) (g);
-            if (std::uniform_int_distribution<int> (0, 2) (g) == 0) r.set (randomParams (g), false);
+            if (std::uniform_int_distribution<int> (0, 2) (g) == 0)
+            {
+                Params np = randomParams (g);
+                np.mode27 = std::uniform_int_distribution<int> (0, 7) (g) == 0 ? 1 - r.p.mode27 : r.p.mode27;     // (flips now and then)
+                r.set (np, false);
+            }
             for (int k = 0, m = std::uniform_int_distribution<int> (0, 3) (g); k < m; ++k)
             {
                 ++events;
                 switch (std::uniform_int_distribution<int> (0, 9) (g))
                 {
-                    case 7: { RhythmSettings s; s.pattern = std::uniform_int_distribution<int> (0, 12) (g) - 1; s.run = std::uniform_int_distribution<int> (0, 2) (g) != 0;
+                    case 7: { RhythmSettings s; s.mode27 = r.p.mode27 != 0; s.pattern2 = std::uniform_int_distribution<int> (0, 8) (g) - 1;
+                              s.pattern = std::uniform_int_distribution<int> (0, 12) (g) - 1; s.run = std::uniform_int_distribution<int> (0, 2) (g) != 0;
                               s.syncStart = std::uniform_int_distribution<int> (0, 3) (g) == 0; s.autoBass = std::uniform_int_distribution<int> (0, 1) (g) != 0;
                               s.bpm = std::uniform_real_distribution<double> (10.0, 500.0) (g); r.e.setRhythm (s); break; }
                     case 8: r.e.setHostTransport (std::uniform_int_distribution<int> (0, 1) (g) != 0, std::uniform_real_distribution<double> (-50.0, 5000.0) (g)); break;
                     case 9: r.e.chordPressed(); break;
-                    case 0: case 1: r.e.gateOn (std::uniform_int_distribution<int> (0, 12) (g), std::uniform_real_distribution<float> (0, 1) (g)); break;
+                    case 0: case 1: r.e.gateOn (std::uniform_int_distribution<int> (0, 13) (g), std::uniform_real_distribution<float> (0, 1) (g)); break;
                     case 2: r.e.gateOff (std::uniform_int_distribution<int> (0, 12) (g)); break;
                     case 3: r.e.setChord (std::uniform_int_distribution<int> (0, 11) (g), std::uniform_int_distribution<int> (0, 7) (g)); break;
                     case 4: r.e.setChordState (std::uniform_int_distribution<int> (0, 1) (g) != 0, std::uniform_int_distribution<int> (0, 5) (g) != 0); break;
@@ -1208,6 +1217,285 @@ static void testRhythm()
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------ 14. the 27-chord mode
+
+static long stepsOver (Rhythm& r, double seconds, double fs, const RhythmSettings& s, bool hostLock = false, double hostSteps = 0.0)
+{
+    r.setSettings (s);
+    if (hostLock) r.setHost (true, hostSteps);
+    const long n = (long) (seconds * fs);
+    const long before = r.stats().stepsFired;
+    for (long i = 0; i < n; ++i) { float d, b; r.tick (d, b); }
+    return r.stats().stepsFired - before;
+}
+
+static void testMode27()
+{
+    const double fs = 48000.0;
+
+    // ---- the six rhythms as data, and the frozen control's names
+    {
+        std::ifstream f (std::string (HQH_GOLDEN_DIR) + "/layout-0.1.0.txt");
+        std::string line, names27, names27b;
+        auto choices = [] (const std::string& l) { std::string n = l.substr (l.find ("choices ") + 8); while (! n.empty() && (n.back() == '\r' || n.back() == ' ')) n.pop_back(); return n; };
+        while (std::getline (f, line))
+        {
+            if (line.find (" rhythm27 ") != std::string::npos) names27 = choices (line);
+            if (line.find (" rhythm27b ") != std::string::npos) names27b = choices (line);
+        }
+        std::string have;
+        int bad = 0;
+        for (int i = 0; i < kNumRhythms27; ++i)
+        {
+            const PatternDef& d = kPatterns27[i];
+            have += (i ? ";" : "") + std::string (d.name);
+            const char* rows[7] = { d.bd, d.sd, d.hh, d.cl, d.cy, d.bass, d.chord };
+            for (int r = 0; r < 7; ++r)
+            {
+                if ((int) std::string (rows[r]).size() != d.steps) { ++bad; std::printf ("  %s row %d has %d characters, %d steps\n", d.name, r, (int) std::string (rows[r]).size(), d.steps); }
+                for (const char* c = rows[r]; *c; ++c)
+                {
+                    const bool drum = r < 5, bassRow = r == 5;
+                    const bool ok = *c == '.' || (drum && (*c == 'o' || *c == 'x' || *c == 'X')) || (bassRow && std::string ("RTFSO").find (*c) != std::string::npos) || (! drum && ! bassRow && *c == 'x');
+                    if (! ok) ++bad;
+                }
+            }
+            CHECK (d.steps == 8 || d.steps == 12 || d.steps == 16, "%s: %d steps", d.name, d.steps);
+            CHECK (d.stabSteps >= 1 && d.bassSteps >= 1 && d.shuffle >= 0.0f && d.shuffle <= 1.0f, "%s: lengths and shuffle in range", d.name);
+        }
+        CHECK (bad == 0, "27 mode: every pattern row has one valid character per step (%d wrong)", bad);
+        CHECK (names27 == have, "27 mode: pattern names match the frozen control: \"%s\" against \"%s\"", have.c_str(), names27.c_str());
+        CHECK (names27b == "None;" + have, "the second-rhythm control is None plus the same six (\"%s\")", names27b.c_str());
+        CHECK (std::string (kPatterns27[1].name) == "Waltz" && kPatterns27[1].steps == 12, "27 mode: Waltz is 3/4");
+    }
+
+    // ---- nine roots in three rows
+    {
+        int count = 0;
+        for (int pc = 0; pc < 12; ++pc) count += root27Available (pc) ? 1 : 0;
+        CHECK (count == 9, "nine chord roots in the 27 mode (%d)", count);
+        const char* want[9] = { "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B" };
+        int wrong = 0;
+        for (int i = 0; i < 9; ++i) if (std::string (kRootNames[kButtonRoots[i + 2]]) != want[i] || ! root27Available (kButtonRoots[i + 2])) ++wrong;
+        CHECK (wrong == 0 && ! root27Available (1) && ! root27Available (8) && ! root27Available (6),
+               "they are Eb Bb F C G D A E B, the middle nine columns; Db, Ab and F# are not there (%d wrong)", wrong);
+        CHECK (single27 (0) == RowMajor && single27 (RowMajor) == RowMajor && single27 (RowMinor) == RowMinor && single27 (RowSeventh) == RowSeventh
+               && single27 (RowMajor | RowMinor) == RowMinor && single27 (RowMinor | RowSeventh) == RowSeventh && single27 (7) == RowSeventh,
+               "one type at a time: 7th wins, then Minor");
+        CHECK (gateMidi (0, RowSeventh, false, 0, 2) == 58 && gateMidi (0, RowSeventh, false, 0, 1) == 52, "7th puts the 7th where the 5th was: C7 plate is C E Bb");
+    }
+
+    // ---- plate loudness: groups of three
+    {
+        float g[kNumGates];
+        gateGains27 (g);
+        double power = 0.0;
+        for (int k = 0; k < kNumGates27; ++k) power += (double) g[k] * g[k];
+        CHECK (g[12] == 0.0f, "the 13th bar has no gain in the 27 mode");
+        CHECK (std::fabs (power / kNumGates27 - 1.0) < 1e-4, "12 bars keep the mean power (%.5f)", power / kNumGates27);
+        CHECK (std::fabs (20.0 * std::log10 ((double) g[11] / g[0]) - 20.0 * std::log10 (33.0 / 10.0)) < 0.01, "lowest to highest bar is the resistor ratio, 33K to 10K");
+        CHECK (g[0] == g[1] && g[1] == g[2] && g[3] == g[4] && g[5] == g[3] && g[6] == g[8] && g[9] == g[11] && g[2] < g[3] && g[5] < g[6] && g[8] < g[9], "four groups of three bars");
+    }
+
+    // ---- measured: the pitch of every bar, bar 13 silent, always three notes
+    {
+        double worst = 0.0;
+        int measured = 0;
+        for (int root : { 0, 3, 11 })
+            for (int rows : { RowMajor, RowMinor, RowSeventh })
+                for (int all = 0; all < 2; ++all)
+                    for (int gate = 0; gate < kNumGates27; ++gate)
+                    {
+                        Rig r;
+                        Params p = cleanVoice();
+                        p.mode27 = 1; p.chordNotes = all ? ChordNotesAll : ChordNotesThree;
+                        r.set (p);
+                        r.run (0.02);                                  // (the mode change fades first)
+                        r.e.setChord (root, rows);
+                        r.e.gateOn (gate, 1.0f);
+                        const auto y = r.run (0.30);
+                        const double expect = midiToHz (gateMidi (root, rows, false, 0, gate));
+                        const double got = estimateHz (y, fs, (size_t) (0.08 * fs), y.size());
+                        const double err = std::fabs (cents (got, expect));
+                        worst = std::max (worst, err);
+                        CHECK (got > 0.0 && err < 3.0, "27 mode root %d rows %d all %d bar %d: %.2f Hz, expected %.2f (%.2f cents)", root, rows, all, gate + 1, got, expect, err);
+                        ++measured;
+                    }
+        std::printf ("27 mode plate: %d bars measured, worst pitch error %.2f cents\n", measured, worst);
+
+        Rig r;
+        Params p = cleanVoice();
+        p.mode27 = 1;
+        r.set (p);
+        r.run (0.02);
+        r.e.gateOn (12, 1.0f);
+        const auto y = r.run (0.2);
+        CHECK (peakAbs (y) < 1e-6f && r.e.gateLevel (12) == 0.0f, "27 mode: the 13th bar does nothing (peak %.2g)", (double) peakAbs (y));
+        // smear at the top bar does not reach a bar that is not there
+        p.smear = 1.0f; r.set (p); r.e.gateOn (11, 1.0f);
+        r.run (0.1);
+        CHECK (r.e.gateLevel (12) == 0.0f && r.e.gateLevel (10) > 0.0f, "27 mode: smear from bar 12 reaches bar 11 but not a 13th");
+    }
+
+    // ---- one voice
+    {
+        Params p = cleanVoice();
+        p.voice1 = 1.0f; p.voice2 = 0.0f;
+        double lvl84 = 0.0, lvl27 = 0.0;
+        for (int m = 0; m < 2; ++m)
+        {
+            Rig r;
+            Params q = p; q.mode27 = m;
+            r.set (q); r.run (0.02);
+            r.e.gateOn (5, 1.0f);
+            const auto y = r.run (0.3);
+            (m ? lvl27 : lvl84) = rms (y, 4000, y.size());
+        }
+        CHECK (lvl84 > 0.02 && lvl27 < 1e-6, "Voice 1 sounds in the 84 mode (%.4f) and is not in the 27 mode (%.2g): the OM-27 has one voice", lvl84, lvl27);
+        Params q = cleanVoice(); q.mode27 = 1;
+        Rig r; r.set (q); r.run (0.02);
+        r.e.gateOn (5, 1.0f);
+        const auto y = r.run (0.3);
+        CHECK (rms (y, 4000, y.size()) > 0.02, "Voice 2 is the harp in the 27 mode (%.4f)", rms (y, 4000, y.size()));
+    }
+
+    // ---- chord memory: the organ latches (27 mode, Chord hold on), Instant off ends it
+    {
+        auto organRms = [&] (Rig& r, double from, double to) { const auto y = r.run (to); return rms (y, (size_t) (from * fs), y.size()); };
+        for (int m = 0; m < 2; ++m)
+        {
+            Params p; p.mode27 = m; p.voice1 = 0.0f; p.voice2 = 0.0f;
+            Rig r; r.set (p); r.run (0.02);
+            r.e.setChord (0, RowMajor);
+            r.e.setChordState (true, true);
+            r.run (0.15);
+            r.e.setChordState (false, true);                 // the button is let go, Chord hold (memory) on
+            const double after = organRms (r, 0.2, 0.4);
+            if (m) CHECK (after > 0.05, "27 mode, memory on: the chord keeps sounding after the button is let go (%.4f)", after);
+            else   CHECK (after < 1e-4, "84 mode: the organ stops when the button is let go (%.2g)", after);
+            if (m)
+            {
+                r.e.setChord (7, RowMinor);                  // another button: the latched chord changes
+                r.e.setChordState (true, true);
+                r.run (0.1);
+                r.e.setChordState (false, true);
+                CHECK (organRms (r, 0.2, 0.4) > 0.05, "a new press keeps it latched on the new chord");
+                r.e.instantOff();
+                r.run (0.03);
+                CHECK (organRms (r, 0.1, 0.3) < 1e-4, "Instant off ends the latched chord");
+                r.e.setChordState (true, true);              // pressing again starts it again
+                r.run (0.1);
+                r.e.setChordState (false, true);
+                CHECK (organRms (r, 0.2, 0.4) > 0.05, "and the next press latches again");
+            }
+            // memory off (Chord hold off): only while held
+            Rig q; q.set (p); q.run (0.02);
+            q.e.setChord (0, RowMajor);
+            q.e.setChordState (true, true);
+            q.run (0.15);
+            q.e.setChordState (false, false);
+            CHECK (organRms (q, 0.2, 0.4) < 1e-4, "memory off: the chord sounds only while held (mode %d)", m);
+            // switching memory off while latched stops it
+            if (m)
+            {
+                Rig z; z.set (p); z.run (0.02);
+                z.e.setChord (0, RowMajor);
+                z.e.setChordState (true, true); z.run (0.1);
+                z.e.setChordState (false, true); z.run (0.1);
+                z.e.setChordState (false, false);
+                CHECK (organRms (z, 0.2, 0.4) < 1e-4, "switching memory off ends a latched chord");
+            }
+        }
+    }
+
+    // ---- changing mode fades everything out first (no click) and the plate then plays in the new mode
+    {
+        Rig r;
+        Params p = cleanVoice();
+        r.set (p);
+        r.e.gateOn (5, 1.0f);
+        r.run (0.2);
+        Params q = p; q.mode27 = 1;
+        r.set (q, false);
+        const auto y = r.run (0.1);
+        double worstStep = 0.0;
+        for (size_t i = 1; i < y.size(); ++i) worstStep = std::max (worstStep, (double) std::fabs (y[i] - y[i - 1]));
+        CHECK (peakAbs (y, (size_t) (0.02 * fs), y.size()) < 1e-6f, "after a mode change the old sound is gone (%.2g)", (double) peakAbs (y, (size_t) (0.02 * fs), y.size()));
+        CHECK (worstStep < 0.35, "and it faded without a click (largest step %.3f)", worstStep);
+        r.e.gateOn (4, 1.0f);
+        const auto z = r.run (0.2);
+        CHECK (rms (z, 4000, z.size()) > 0.02, "the instrument plays again in the new mode (%.4f)", rms (z, 4000, z.size()));
+    }
+
+    // ---- two rhythms together
+    {
+        // alone: Rock is 16 steps, so 6 s at 120 bpm (8 steps a second) is 3 bars = 48 steps
+        { Rhythm r = makeRhythm(); RhythmSettings s = rs (0, 120.0); s.mode27 = true;
+          const long n = stepsOver (r, 6.0, fs, s);
+          CHECK (std::labs (n - 48) <= 1, "27 mode Rock alone: %ld steps in 6 s at 120 bpm (48)", n); }
+        // Rock (16) with Waltz (12): the common cycle is 48 steps; in 6 s Rock fires 48 steps and Waltz 48 (four bars of 12)
+        { Rhythm r = makeRhythm(); RhythmSettings s = rs (0, 120.0); s.mode27 = true; s.pattern2 = 1;
+          const long n = stepsOver (r, 6.0, fs, s);
+          CHECK (std::labs (n - 96) <= 2, "Rock with Waltz: %ld steps in 6 s (96: both rhythms keep their own length)", n);
+          CHECK (std::fabs (r.position() - 0.0) < 1.0 || std::fabs (r.position() - 48.0) < 1.0, "and the cycle is 48 steps long (clock at %.2f)", r.position()); }
+        // the same rhythm twice is one rhythm
+        { Rhythm r = makeRhythm(); RhythmSettings s = rs (3, 120.0); s.mode27 = true; s.pattern2 = 3;
+          const long n = stepsOver (r, 6.0, fs, s);
+          CHECK (std::labs (n - 48) <= 1, "the same rhythm twice is one: %ld steps (48)", n); }
+        // the 84 mode ignores a second rhythm
+        { Rhythm r = makeRhythm(); RhythmSettings s = rs (0, 120.0); s.pattern2 = 3;
+          const long n = stepsOver (r, 6.0, fs, s);
+          CHECK (std::labs (n - 48) <= 1, "84 mode ignores the second rhythm: %ld steps (48)", n); }
+        // more drum hits with two rhythms than with one
+        { Rhythm a = makeRhythm(), b = makeRhythm();
+          RhythmSettings s = rs (0, 120.0); s.mode27 = true;
+          stepsOver (a, 6.0, fs, s);
+          s.pattern2 = 3;                                   // Latin
+          stepsOver (b, 6.0, fs, s);
+          CHECK (b.stats().drumHits > a.stats().drumHits, "two rhythms hit more drums than one (%ld against %ld)", b.stats().drumHits, a.stats().drumHits); }
+        // the bass follows the first rhythm only: count Rock's bass notes in a bar (from the data), 3 bars in 6 s
+        { int perBar = 0;
+          for (const char* c = kPatterns27[0].bass; *c; ++c) perBar += *c != '.' ? 1 : 0;
+          Rhythm r = makeRhythm(); RhythmSettings s = rs (0, 120.0, true, false, true); s.mode27 = true; s.pattern2 = 1;
+          stepsOver (r, 6.0, fs, s);
+          CHECK (std::labs (r.stats().bassNotes - 3L * perBar) <= 1, "the bass follows the first rhythm only: %ld notes (%d)", r.stats().bassNotes, 3 * perBar); }
+        // a lock to the host over the 48-step cycle
+        { Rhythm r = makeRhythm(); RhythmSettings s = rs (0, 120.0); s.mode27 = true; s.pattern2 = 1;
+          r.setSettings (s);
+          r.setHost (true, 50.0);                           // the host is 50 sixteenths in: 2 steps into the cycle
+          for (int i = 0; i < 3; ++i) { float d, b; r.tick (d, b); }
+          CHECK (r.locked() && std::fabs (r.position() - 2.0) < 0.2, "locked over the 48-step cycle: host at 50 is cycle step %.2f (2)", r.position());
+          r.setHost (true, 50.0 + 3.0 * 48.0 + 7.0);        // a jump of whole cycles and 7 more
+          CHECK (std::fabs (r.position() - 9.0) < 0.2, "after a jump it follows: %.2f (9)", r.position()); }
+        // choosing a second rhythm while running keeps the clock going
+        { Rhythm r = makeRhythm(); RhythmSettings s = rs (0, 120.0); s.mode27 = true;
+          stepsOver (r, 1.0, fs, s);
+          const long before = r.stats().stepsFired;
+          s.pattern2 = 4;
+          const long n = stepsOver (r, 3.0, fs, s);
+          CHECK (r.running() && n >= 40 && n <= 56 && r.stats().stepsFired > before, "a second rhythm added while running: %ld steps in 3 s (about 48)", n); }
+    }
+
+    // ---- the sound of the whole thing: finite, bounded, quiet after stop
+    {
+        Rig r;
+        Params p; p.mode27 = 1;
+        r.set (p); r.run (0.02);
+        RhythmSettings s = rs (4, 110.0, true, false, true); s.mode27 = true; s.pattern2 = 2;
+        r.e.setChord (0, RowMinor); r.e.setChordState (true, true);
+        r.e.setRhythm (s);
+        const auto y = r.run (8.0);
+        CHECK (allFinite (y) && peakAbs (y) <= 0.97 && peakAbs (y) > 0.05, "27 mode, Fox Trot with Slow Rock and bass: finite, peak %.3f", (double) peakAbs (y));
+        s.run = false;
+        r.e.setRhythm (s);
+        r.e.setChordState (false, false);
+        r.run (2.5);                                           // (the cymbal rings out)
+        const auto z = r.run (0.3);
+        CHECK (peakAbs (z) < 1e-4f, "and silent after stop (%.2g)", (double) peakAbs (z));
+    }
+}
+
 int main()
 {
     testFrozenIds();
@@ -1223,6 +1511,7 @@ int main()
     testFuzz();
     testPlateLevels();
     testRhythm();
+    testMode27();
     testCpu();
     std::printf ("engine tests: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

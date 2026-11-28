@@ -123,4 +123,76 @@ namespace hqh
           /* bass  */ "R...F...F...",
           /* chord */ "....x...x..." },
     };
+
+    // ---- the 27-chord mode (milestone 3) ------------------------------------------------------------------------------
+    // The OM-27's owner's guide gives six rhythms, and says any two can be combined [V-manual]. Their step patterns are not in
+    // any document I may use, so these six are ORIGINAL too (same reading rules as above). The names are the labels of the
+    // "Rhythm (27 chord)" control and must stay in this order (the control list is frozen).
+    // Two rhythms together [I]: both run on the same step clock, each looping at its own length (a 12-step Waltz against a
+    // 16-step Rock meets again every 48 steps); the drums of both sound, the bass and the organ stabs follow the first one.
+    inline constexpr int kNumRhythms27 = 6;
+
+    inline const PatternDef kPatterns27[kNumRhythms27] = {
+        { "Rock",       16, 0.0f, 2, 2,
+          /* bd    */ "X.......X.x.....",
+          /* sd    */ "....X.......X...",
+          /* hh    */ "x.x.x.x.x.x.x.x.",
+          /* cl    */ "................",
+          /* cy    */ "................",
+          /* bass  */ "R.R.R.R.F.F.R.R.",
+          /* chord */ "x...x...x...x..." },
+
+        { "Waltz",      12, 0.0f, 2, 4,
+          /* bd    */ "X...........",
+          /* sd    */ "....x...x...",
+          /* hh    */ "o.o.o.o.o.o.",
+          /* cl    */ "............",
+          /* cy    */ "............",
+          /* bass  */ "R.....F.F...",
+          /* chord */ "....x...x..." },
+
+        { "Slow Rock",  16, 1.0f, 4, 4,
+          /* bd    */ "X.......X.....x.",
+          /* sd    */ "........X.......",
+          /* hh    */ "x.x.x.x.x.x.x.x.",
+          /* cl    */ "................",
+          /* cy    */ "................",
+          /* bass  */ "R.....R.F.....T.",
+          /* chord */ "x.......x......." },
+
+        { "Latin",      16, 0.0f, 1, 2,
+          /* bd    */ "X..x..x.X..x..x.",
+          /* sd    */ "....o.......o...",
+          /* hh    */ "o.o.o.o.o.o.o.o.",
+          /* cl    */ "x..x..x...x.x...",
+          /* cy    */ "................",
+          /* bass  */ "R..R..F.R..R..F.",
+          /* chord */ "..x..x..x..x..x." },
+
+        { "Fox Trot",   16, 0.0f, 2, 4,
+          /* bd    */ "X.......X.......",
+          /* sd    */ "....o.......o...",
+          /* hh    */ "x.o.x.o.x.o.x.o.",
+          /* cl    */ "................",
+          /* cy    */ "................",
+          /* bass  */ "R...T...F...S...",
+          /* chord */ "..x...x...x...x." },
+
+        { "Swing",      16, 1.0f, 2, 4,
+          /* bd    */ "o...o...o...o...",
+          /* sd    */ "......o.......o.",
+          /* hh    */ "....x.......x...",
+          /* cl    */ "................",
+          /* cy    */ "x...x.x.x...x.x.",
+          /* bass  */ "R...T...F...T...",
+          /* chord */ "x.....x.....x..." },
+    };
+
+    // The pattern of a rhythm choice in either mode (the index is clamped).
+    inline const PatternDef& patternDef (bool mode27, int index)
+    {
+        if (mode27) return kPatterns27[index < 0 ? 0 : (index >= kNumRhythms27 ? kNumRhythms27 - 1 : index)];
+        return kPatterns84[index < 0 ? 0 : (index >= kNumRhythms84 ? kNumRhythms84 - 1 : index)];
+    }
+    inline int numRhythms (bool mode27) { return mode27 ? kNumRhythms27 : kNumRhythms84; }
 }

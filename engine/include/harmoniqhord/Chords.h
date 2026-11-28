@@ -76,5 +76,21 @@ namespace hqh
         return kPlateBaseMidi + root + iv[tone < n ? tone : n - 1];
     }
 
+    // The 27-chord mode (milestone 3). The OM-27 has nine root buttons, Eb Bb F C G D A E B, in three rows Major, Minor, 7th
+    // [V-schematic: the button matrix of the OM-27 service schematic]. They are the middle nine of the twelve columns here.
+    // Its flip-flop chains are Root, 3rd and 5th/7th, so a chord has three notes, and a 7th button puts the 7th in the place
+    // of the 5th [V-schematic: the 4001 logic ahead of the 5/7 chain]; that is the same "3 notes" rule as the 84 mode.
+    inline bool root27Available (int pc)
+    {
+        return pc == 3 || pc == 10 || pc == 5 || pc == 0 || pc == 7 || pc == 2 || pc == 9 || pc == 4 || pc == 11;
+    }
+    // One button type at a time. [I] The manual does not say what two buttons pressed together do, so when more than one row
+    // arrives (MIDI row keys together, automation, a chord left from the 84 mode) the 7th wins, then Minor.
+    inline int single27 (int rows)
+    {
+        rows &= 7;
+        return (rows & RowSeventh) ? RowSeventh : ((rows & RowMinor) ? RowMinor : RowMajor);
+    }
+
     inline double midiToHz (double midi) { return 440.0 * std::exp2 ((midi - 69.0) / 12.0); }
 }

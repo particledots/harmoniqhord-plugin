@@ -27,7 +27,9 @@ namespace hqh
 {
     struct RhythmSettings
     {
+        bool mode27 = false;        // which table `pattern` and `pattern2` index (milestone 3)
         int pattern = 0;
+        int pattern2 = -1;          // a second rhythm played together with the first (27 mode only; -1 = none)
         bool run = false;           // the Start / stop control
         bool syncStart = false;
         bool autoBass = false;
@@ -96,19 +98,27 @@ namespace hqh
         enum Drum { BD, SD, HH, CL, CY };
 
         void start();
-        void fire (int step);
+        void fire (int layer, int step);
         void trigger (int drum, float vel);
         void triggerBass (char letter);
-        int firstStepAtOrAfter (double pos) const;
-        int steps() const { return kPatterns84[pattern_].steps; }
+        int firstStepAtOrAfter (int layer, double pos) const;
+        void resyncNext();                                   // each layer's next step, from pos_
+        void applyLayers (bool mode27, int a, int b);        // choose the rhythm(s); works out the common cycle
+        const PatternDef& layer (int i) const { return *layerPat_[i]; }
+        int steps() const { return cycle_; }                 // the common cycle of the chosen rhythm(s), in steps
         static float noise (unsigned& s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (float) (int) s * (1.0f / 2147483648.0f); }
 
         double fs_ = 48000.0, bpm_ = 0.0, stepsPerSample_ = 0.0, stepSamples_ = 0.0;
-        int pattern_ = 0;
+        // The chosen rhythm(s): one layer (84 mode, or 27 mode with one rhythm) or two (27 mode). The clock counts steps over
+        // the common cycle (the lowest common multiple of the two lengths); a layer's own step is the count modulo its length.
+        const PatternDef* layerPat_[2] = { &kPatterns84[0], nullptr };
+        int nLayers_ = 1, cycle_ = 16;
+        bool curMode27_ = false;
+        int curA_ = 0, curB_ = -1;
         bool runRequested_ = false, running_ = false, armed_ = false, syncStart_ = false, autoBass_ = false;
         bool lockedRun_ = false;
         double pos_ = 0.0;
-        int nextStep_ = 0;
+        int nextStep_[2] = { 0, 0 };
         bool hostLock_ = false;
         double hostSteps_ = 0.0;
         long stabLeft_ = 0;

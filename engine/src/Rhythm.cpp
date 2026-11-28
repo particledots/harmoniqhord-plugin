@@ -64,12 +64,40 @@ namespace hqh
         return (double) step + ((step % 4) == 2 ? (double) d.shuffle * (2.0 / 3.0) : 0.0);
     }
 
-    int Rhythm::firstStepAtOrAfter (double pos) const
+    int Rhythm::firstStepAtOrAfter (int l, double pos) const
     {
-        const PatternDef& d = kPatterns84[pattern_];
-        for (int s = 0; s < d.steps; ++s)
+        const PatternDef& d = layer (l);
+        for (int s = 0; s < cycle_; ++s)
             if (stepTime (d, s) >= pos) return s;
-        return d.steps;
+        return cycle_;
+    }
+
+    void Rhythm::resyncNext()
+    {
+        for (int l = 0; l < nLayers_; ++l) nextStep_[l] = firstStepAtOrAfter (l, pos_);
+    }
+
+    namespace
+    {
+        int gcd (int a, int b) { while (b != 0) { const int t = a % b; a = b; b = t; } return a; }
+    }
+
+    void Rhythm::applyLayers (bool mode27, int a, int b)
+    {
+        const int n = numRhythms (mode27);
+        a = std::min (n - 1, std::max (0, a));
+        if (! mode27 || b < 0 || b == a) b = -1;             // two together is a 27-mode thing; the same one twice is one
+        else b = std::min (n - 1, b);
+        curMode27_ = mode27; curA_ = a; curB_ = b;
+        layerPat_[0] = &patternDef (mode27, a);
+        layerPat_[1] = b >= 0 ? &patternDef (mode27, b) : nullptr;
+        nLayers_ = b >= 0 ? 2 : 1;
+        cycle_ = layerPat_[0]->steps;
+        if (nLayers_ == 2)
+        {
+            const int la = layerPat_[0]->steps, lb = layerPat_[1]->steps;
+            cycle_ = la / gcd (la, lb) * lb;
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ setup
@@ -109,7 +137,7 @@ namespace hqh
         silence();
         runRequested_ = running_ = armed_ = lockedRun_ = false;
         pos_ = 0.0;
-        nextStep_ = 0;
+        nextStep_[0] = nextStep_[1] = 0;
         hostLock_ = false;
         hostSteps_ = 0.0;
         phBD_ = phSD_ = phCL_ = 0.0f;
@@ -149,7 +177,7 @@ namespace hqh
             if (std::fabs (d) > 0.5)
             {
                 pos_ = target;
-                nextStep_ = firstStepAtOrAfter (pos_);
+                resyncNext();
             }
             else
                 pos_ += d;
@@ -169,16 +197,23 @@ namespace hqh
         autoBass_ = s.autoBass;
         syncStart_ = s.syncStart;
 
-        const int pat = std::min (kNumRhythms84 - 1, std::max (0, s.pattern));
-        if (pat != pattern_)
+        if (s.mode27 != curMode27_ || s.pattern != curA_ || s.pattern2 != curB_)
         {
-            pattern_ = pat;
-            if (running_)
+            const bool m = s.mode27;
+            const int a = std::min (numRhythms (m) - 1, std::max (0, s.pattern));
+            const int b = (! m || s.pattern2 < 0 || s.pattern2 == a) ? -1 : std::min (numRhythms (m) - 1, s.pattern2);
+            if (m != curMode27_ || a != curA_ || b != curB_)
             {
-                pos_ = std::fmod (pos_, (double) steps());
-                nextStep_ = firstStepAtOrAfter (pos_);
-                stabLeft_ = 0;
+                applyLayers (m, a, b);
+                if (running_)
+                {
+                    pos_ = std::fmod (pos_, (double) steps());
+                    resyncNext();
+                    stabLeft_ = 0;
+                }
             }
+            // remember what was asked for, so an out-of-range value is not worked out again at every block
+            curA_ = a; curB_ = b;
         }
 
         if (s.run && ! runRequested_)
@@ -221,13 +256,13 @@ namespace hqh
             const double n = (double) steps();
             pos_ = std::fmod (hostSteps_, n);
             if (pos_ < 0.0) pos_ += n;
-            nextStep_ = firstStepAtOrAfter (pos_);       // the first hit is the next one on the host's grid
+            resyncNext();                                // the first hit is the next one on the host's grid
             lockedRun_ = true;
         }
         else
         {
             pos_ = 0.0;
-            nextStep_ = 0;
+            nextStep_[0] = nextStep_[1] = 0;
             lockedRun_ = false;
         }
     }
@@ -249,7 +284,7 @@ namespace hqh
 
     void Rhythm::triggerBass (char letter)
     {
-        const PatternDef& d = kPatterns84[pattern_];
+        const PatternDef& d = layer (0);                         // the bass follows the first rhythm
         const int midi = kBassBase + root_ + bassOffset (letter, rows_);
         const float hz = (float) midiToHz ((double) midi);
         BassVoice& old = bass_[bassLast_];
@@ -263,9 +298,10 @@ namespace hqh
         stats_.lastBassMidi = midi;
     }
 
-    void Rhythm::fire (int s)
+    void Rhythm::fire (int l, int absStep)
     {
-        const PatternDef& d = kPatterns84[pattern_];
+        const PatternDef& d = layer (l);
+        const int s = absStep % d.steps;
         ++stats_.stepsFired;
         stats_.lastStep = s;
         auto hit = [&] (const char* row, int drum)
@@ -275,8 +311,11 @@ namespace hqh
             trigger (drum, c == 'X' ? 1.0f : (c == 'x' ? 0.7f : 0.4f));
         };
         hit (d.bd, BD); hit (d.sd, SD); hit (d.hh, HH); hit (d.cl, CL); hit (d.cy, CY);
-        if (d.chord[s] != '.') stabLeft_ = (long) (d.stabSteps * stepSamples_ * kGateFraction) + 1;
-        if (autoBass_ && chordActive_ && d.bass[s] != '.') triggerBass (d.bass[s]);
+        if (l == 0)
+        {
+            if (d.chord[s] != '.') stabLeft_ = (long) (d.stabSteps * stepSamples_ * kGateFraction) + 1;
+            if (autoBass_ && chordActive_ && d.bass[s] != '.') triggerBass (d.bass[s]);
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ sound
@@ -291,13 +330,17 @@ namespace hqh
             pos_ += stepsPerSample_;
             if (pos_ >= (double) n)
             {
-                while (nextStep_ < n) fire (nextStep_++);        // anything still due before the bar line
+                for (int l = 0; l < nLayers_; ++l)
+                    while (nextStep_[l] < n) fire (l, nextStep_[l]++);      // anything still due before the bar line
                 pos_ -= (double) n;
                 if (pos_ >= (double) n) pos_ = std::fmod (pos_, (double) n);
-                nextStep_ = 0;
+                nextStep_[0] = nextStep_[1] = 0;
             }
-            const PatternDef& d = kPatterns84[pattern_];
-            while (nextStep_ < n && stepTime (d, nextStep_) <= pos_) fire (nextStep_++);
+            for (int l = 0; l < nLayers_; ++l)
+            {
+                const PatternDef& d = layer (l);
+                while (nextStep_[l] < n && stepTime (d, nextStep_[l]) <= pos_) fire (l, nextStep_[l]++);
+            }
             if (stabLeft_ > 0) --stabLeft_;
         }
         else if (stabLeft_ > 0)

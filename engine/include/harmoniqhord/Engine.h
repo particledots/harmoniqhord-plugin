@@ -140,7 +140,7 @@ namespace hqh
         void trigger (Core&, int gate, float level, float freqHz);
         void gateOffInternal (int gate);
         void killAll();
-        void syncRhythmChord() { rhythm.setChord (chordRoot, chordRows, chordActive); }
+        void syncRhythmChord() { rhythm.setChord (chordRoot, rowsNow(), chordActive); }
         void maybeStartQualityFade();
         static float limiter (float x);
         static float polyBlep (float t, float dt);
@@ -149,7 +149,11 @@ namespace hqh
         double fs = 48000.0;
         Params P;
         Smooth sVolume, sTune, sV1, sV2, sSustain, sChordVol, sTilt, sVibRate, sVibDepth, sBright, sRhythmVol, sBassVol;
-        float gateGain[kNumGates] = {};
+        float gateGain[kNumGates] = {};          // the 84 mode: 13 bars
+        float gateGain27[kNumGates] = {};        // the 27 mode: 12 bars, groups of three
+        int numGates() const { return P.mode27 ? kNumGates27 : kNumGates; }
+        int rowsNow() const { return P.mode27 ? single27 (chordRows) : chordRows; }    // 27 mode: one button type at a time
+        bool allNotesNow() const { return P.chordNotes == ChordNotesAll && ! P.mode27; }   // 27 mode: always three notes
         Rhythm rhythm;
         float smoothA = 0.0f;
 
@@ -161,6 +165,7 @@ namespace hqh
 
         int chordRoot = 0, chordRows = 1;
         bool chordHeld = false, chordActive = true, organMuted = false;
+        bool latched = false;                    // 27 mode, chord memory on: a chord press keeps the organ sounding [V-manual]
         bool srcDown[kNumGates] = {};
         float srcSmear[kNumGates] = {};
 

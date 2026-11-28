@@ -564,12 +564,13 @@ static void testPanel()
         auto* c = findById (panel, id);
         CHECK (c != nullptr && c->isEnabled() && c->getAlpha() > 0.99f, "%s is live", id);
     }
-    // Mode: "27 chord" does not exist yet: clicking it does nothing
+    // Mode: both choices are live (milestone 3): a click on "27 chord" changes the control, and back
     if (auto* mode = dynamic_cast<HqhSegments*> (findById (panel, "mode")))
     {
         mode->choose (1);
-        CHECK (realValue (param (proc, HqhParams::mode)) == 0.0f, "27 chord (M3) ignores clicks");
+        CHECK (realValue (param (proc, HqhParams::mode)) == 1.0f, "a click on 27 chord chooses it");
         mode->choose (0);
+        CHECK (realValue (param (proc, HqhParams::mode)) == 0.0f, "and 84 chord again");
     }
     // the rhythm buttons and switches work (milestone 2): a click changes the control
     if (auto* r = dynamic_cast<HqhSegments*> (findById (panel, "rhythm84")))
@@ -594,7 +595,7 @@ static void testPanel()
     // no two controls overlap
     {
         std::vector<juce::Component*> kids;
-        for (auto* c : panel.getChildren()) if (c != &panel.getBackdrop()) kids.push_back (c);
+        for (auto* c : panel.getChildren()) if (c != &panel.getBackdrop() && c->isVisible()) kids.push_back (c);
         int overlaps = 0;
         for (size_t i = 0; i < kids.size(); ++i)
             for (size_t j = i + 1; j < kids.size(); ++j)
@@ -933,6 +934,279 @@ static void writeSnapshots (const juce::File& dir)
         r.proc.setZoom (0); shoot (r.proc, "panel-zoom-75.png");
         r.proc.setZoom (4); shoot (r.proc, "panel-zoom-200.png");
     }
+    {
+        // the 27 chord mode (milestone 3): Eb minor played, two rhythms on
+        Runner r (48000.0);
+        setReal (param (r.proc, HqhParams::mode), 1.0f);
+        setReal (param (r.proc, HqhParams::rhythm27), 4.0f);
+        setReal (param (r.proc, HqhParams::rhythm27b), 2.0f);
+        setReal (param (r.proc, HqhParams::sustain), 0.9f);
+        r.run (0.05);
+        r.run (0.05, { noteOn (0, 36 + 3), noteOn (0, 50) });
+        std::vector<Runner::Ev> ev;
+        for (int k = 0; k < 12; k += 2) ev.push_back (noteOn (k * 2000, 60 + k));
+        r.run (0.2, ev);
+        shoot (r.proc, "panel-27-chord-mode-100.png");
+    }
+}
+
+
+// ------------------------------------------------------------------------------------------------ 5b. the 27 chord mode (milestone 3)
+
+// Draws the panel once and checks every text: inside the panel, none touching another.
+static void auditPanelTexts (HarmoniqhordAudioProcessor& proc, const char* what)
+{
+    using namespace HqhStyle;
+    proc.setZoom (1);
+    std::unique_ptr<juce::AudioProcessorEditor> e2 (proc.createEditor());
+    auto* e = dynamic_cast<HarmoniqhordAudioProcessorEditor*> (e2.get());
+    if (e == nullptr) { CHECK (false, "%s: the panel opens", what); return; }
+    e->getPanel().getBackdrop().setBufferedToImage (false);
+    e->getPanel().refreshTexts();
+    HqhStyle::TextSink sink;
+    sink.root = &e->getPanel();
+    HqhStyle::textSink() = &sink;
+    const auto img = e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f);
+    HqhStyle::textSink() = nullptr;
+    (void) img;
+    const auto& rec = sink.records;
+    int out = 0, touch = 0;
+    for (size_t i = 0; i < rec.size(); ++i)
+    {
+        if (rec[i].x0 < 3.0f || rec[i].x1 > panelW - 3.0f || rec[i].top < 2.0f || rec[i].bottom > panelH - 1.0f)
+        { ++out; std::printf ("  outside the panel: \"%s\"\n", rec[i].text.toRawUTF8()); }
+        for (size_t j = i + 1; j < rec.size(); ++j)
+        {
+            const bool xo = rec[i].x0 < rec[j].x1 + 1.5f && rec[j].x0 < rec[i].x1 + 1.5f;
+            const bool yo = rec[i].top < rec[j].bottom && rec[j].top < rec[i].bottom;
+            if (xo && yo) { ++touch; std::printf ("  texts touch: \"%s\" and \"%s\"\n", rec[i].text.toRawUTF8(), rec[j].text.toRawUTF8()); }
+        }
+    }
+    CHECK (rec.size() > 100, "%s: text audit found %d texts", what, (int) rec.size());
+    CHECK (out == 0 && touch == 0, "%s: %d texts outside the panel, %d pairs of texts touch", what, out, touch);
+}
+
+static void testMode27Plugin()
+{
+    using namespace HqhParams;
+
+    // ---- the panel in the 27 mode
+    {
+        HarmoniqhordAudioProcessor proc;
+        juce::AudioProcessor::BusesLayout layout;
+        layout.outputBuses.add (juce::AudioChannelSet::stereo());
+        proc.setBusesLayout (layout);
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> edBase (proc.createEditor());
+        auto* ed = dynamic_cast<HarmoniqhordAudioProcessorEditor*> (edBase.get());
+        CHECK (ed != nullptr, "27 mode: the panel opens");
+        if (ed == nullptr) return;
+        auto& panel = ed->getPanel();
+        auto& grid = panel.getGrid();
+        auto& plate = panel.getPlate();
+        auto& picker = panel.getRhythmPicker27();
+        auto* r84 = findById (panel, "rhythm84");
+
+        CHECK (! picker.isVisible() && r84 != nullptr && r84->isVisible(), "84 mode: the ten rhythm buttons show, the six do not");
+        setReal (param (proc, mode), 1.0f);
+        panel.refreshTexts();
+        // (the panel notices the mode at its next timer tick: call it the way the timer does)
+        for (int i = 0; i < 3; ++i) { juce::AudioBuffer<float> b (2, 512); b.clear(); juce::MidiBuffer mm; proc.processBlock (b, mm); }
+        panel.syncMode();                                                           // (what the panel's timer does)
+        CHECK (picker.isVisible() && r84 != nullptr && ! r84->isVisible(), "27 mode: the six rhythm buttons show, the ten do not");
+        for (const char* id : { "voice1Level", "vibratoRate", "vibratoDepth", "chordNotes" })
+        {
+            auto* c = findById (panel, id);
+            CHECK (c != nullptr && ! c->isEnabled() && c->getAlpha() < 0.5f, "27 mode: %s is dimmed (the OM-27 has one voice and three-note chords)", id);
+        }
+        for (const char* id : { "volume", "voice2Level", "sustain", "chordVolume", "chordHold", "tempo", "rhythmVolume", "bassVolume", "heldNote", "tune" })
+        {
+            auto* c = findById (panel, id);
+            CHECK (c != nullptr && c->isEnabled() && c->getAlpha() > 0.99f, "27 mode: %s stays live", id);
+        }
+
+        // chord buttons: nine roots, one type at a time
+        const int before = proc.getChord().root | (proc.getChord().rows << 4);
+        grid.press (0, 0, false);                                                  // Db
+        grid.release();
+        grid.press (1, 1, false);                                                  // Ab
+        grid.release();
+        grid.press (11, 2, false);                                                 // F#
+        grid.release();
+        CHECK ((proc.getChord().root | (proc.getChord().rows << 4)) == before, "27 mode: the Db, Ab and F# columns do nothing");
+        grid.press (4, 1, false);                                                  // F minor
+        CHECK (proc.getChord().root == 5 && proc.getChord().rows == hqh::RowMinor, "27 mode: F minor works");
+        grid.press (4, 2, true);                                                   // Shift: no second finger in the 27 mode
+        CHECK (proc.getChord().root == 5 && proc.getChord().rows == hqh::RowSeventh, "27 mode: Shift does not add a row, the 7th button alone (rows %d)", proc.getChord().rows);
+        grid.release();
+
+        // the plate: the 13th bar is not there
+        plate.strumDown (12);
+        plate.strumUp();
+        plate.strumDown (11);
+        plate.strumMove (12);                                                       // dragging into the missing bar stays on bar 12
+        plate.strumUp();
+        for (int i = 0; i < 6; ++i) { juce::AudioBuffer<float> b (2, 512); b.clear(); juce::MidiBuffer mm; proc.processBlock (b, mm); }
+        CHECK (proc.getEngine().gateLevel (12) == 0.0f && proc.getEngine().gateLevel (11) > 0.0f, "27 mode: the 13th bar of the panel does nothing, the 12th plays");
+
+        // the six rhythm buttons: any two together
+        auto first = [&] { return juce::roundToInt (realValue (param (proc, rhythm27))); };
+        auto second = [&] { return juce::roundToInt (realValue (param (proc, rhythm27b))); };
+        picker.choose (3);                                                          // Latin added as the second
+        CHECK (first() == 0 && second() == 4 && picker.firstIndex() == 0 && picker.secondIndex() == 3, "a click adds a second rhythm (first %d, second %d)", first(), second());
+        picker.choose (5);                                                          // Swing replaces the second
+        CHECK (first() == 0 && second() == 6, "a third click replaces the second (first %d, second %d)", first(), second());
+        picker.choose (0);                                                          // lift the first: the second takes its place
+        CHECK (first() == 5 && second() == 0 && picker.secondIndex() == -1, "lifting the first lets the second take its place (first %d, second %d)", first(), second());
+        picker.choose (5);                                                          // the last one stays on
+        CHECK (first() == 5 && second() == 0, "one rhythm always stays on");
+        picker.choose (2); picker.choose (2);
+        CHECK (first() == 5 && second() == 0, "adding and lifting the second");
+        picker.choose (0);
+
+        // overlaps, and every text fits, in the 27 mode
+        std::vector<juce::Component*> kids;
+        for (auto* c : panel.getChildren()) if (c != &panel.getBackdrop() && c->isVisible()) kids.push_back (c);
+        int overlaps = 0;
+        for (size_t i = 0; i < kids.size(); ++i)
+            for (size_t j = i + 1; j < kids.size(); ++j)
+                if (kids[i]->getBounds().reduced (1).intersects (kids[j]->getBounds().reduced (1))) ++overlaps;
+        CHECK (overlaps == 0, "27 mode: %d overlapping controls", overlaps);
+        auditPanelTexts (proc, "27 mode panel");
+
+        // back to the 84 mode
+        setReal (param (proc, mode), 0.0f);
+        panel.syncMode();
+        CHECK (! picker.isVisible() && r84->isVisible(), "back in the 84 mode the ten buttons are back");
+        auto* v1 = findById (panel, "voice1Level");
+        CHECK (v1 != nullptr && v1->isEnabled() && v1->getAlpha() > 0.99f, "and Voice 1 is live again");
+    }
+
+    // ---- the plugin plays in the 27 mode
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, mode), 1.0f);
+        r.run (0.1);
+        // a root key that the OM-27 does not have does nothing; one it has works; the plate's top key does nothing
+        r.run (0.2, { noteOn (0, 36 + 1), noteOff (4000, 36 + 1) });                        // Db
+        CHECK (r.proc.getChord().root == 0 && r.proc.getChord().rows == hqh::RowMajor, "27 mode: the Db root key does nothing (root %d)", r.proc.getChord().root);
+        r.run (0.1, { noteOn (0, 36 + 3) });                                                // Eb, held
+        CHECK (r.proc.getChord().root == 3, "27 mode: the Eb root key works (root %d)", r.proc.getChord().root);
+        r.run (0.1, { noteOn (0, 48), noteOn (0, 52) });                                    // Major + 7th row keys together
+        CHECK (r.proc.getChord().rows == hqh::RowSeventh, "27 mode: row keys together give one type, the 7th (rows %d)", r.proc.getChord().rows);
+        r.run (0.1, { noteOff (0, 36 + 3), noteOff (0, 48), noteOff (0, 52) });
+    }
+    {
+        Runner a (48000.0), b (48000.0);
+        for (auto* r : { &a, &b })
+        {
+            setReal (param (r->proc, voice1Level), 1.0f);
+            setReal (param (r->proc, voice2Level), 0.0f);
+            setReal (param (r->proc, chordVolume), 0.0f);
+            setReal (param (r->proc, plateSmear), 0.0f);
+        }
+        setReal (param (b.proc, mode), 1.0f);
+        a.run (0.1); b.run (0.1);
+        a.run (0.5, { noteOn (0, 60 + 5) });
+        b.run (0.5, { noteOn (0, 60 + 5) });
+        CHECK (a.rms (0.2, 0.6) > 0.005 && b.rms (0.2, 0.6) < 1e-6, "Voice 1 alone: sounds in the 84 mode (%.4f), silent in the 27 mode (%.2g)", a.rms (0.2, 0.6), b.rms (0.2, 0.6));
+    }
+    // chord memory through the whole plugin: the panel's button, let go, and the chord keeps sounding
+    for (int m = 0; m < 2; ++m)
+    {
+        HarmoniqhordAudioProcessor proc;
+        juce::AudioProcessor::BusesLayout layout;
+        layout.outputBuses.add (juce::AudioChannelSet::stereo());
+        proc.setBusesLayout (layout);
+        proc.prepareToPlay (48000.0, 512);
+        setReal (param (proc, mode), (float) m);
+        setReal (param (proc, voice1Level), 0.0f);
+        setReal (param (proc, voice2Level), 0.0f);
+        auto block = [&] { juce::AudioBuffer<float> b (2, 512); b.clear(); juce::MidiBuffer mm; proc.processBlock (b, mm); return b.getRMSLevel (0, 0, 512); };
+        for (int i = 0; i < 4; ++i) block();
+        proc.guiChordDown (7, hqh::RowMajor);
+        for (int i = 0; i < 40; ++i) block();
+        proc.guiChordUp();
+        for (int i = 0; i < 20; ++i) block();
+        float lvl = 0.0f;
+        for (int i = 0; i < 20; ++i) lvl = std::max (lvl, block());
+        if (m) CHECK (lvl > 0.01f, "27 mode: the chord keeps sounding after the button is let go (%.4f)", lvl);
+        else   CHECK (lvl < 1e-4f, "84 mode: the chord stops when the button is let go (%.2g)", lvl);
+        if (m)
+        {
+            proc.guiInstantOff();
+            for (int i = 0; i < 10; ++i) block();
+            lvl = 0.0f;
+            for (int i = 0; i < 10; ++i) lvl = std::max (lvl, block());
+            CHECK (lvl < 1e-4f, "27 mode: Instant off ends the latched chord (%.2g)", lvl);
+            setReal (param (proc, chordHold), 0.0f);
+            proc.guiChordDown (7, hqh::RowMajor);
+            for (int i = 0; i < 20; ++i) block();
+            proc.guiChordUp();
+            for (int i = 0; i < 20; ++i) block();
+            lvl = 0.0f;
+            for (int i = 0; i < 10; ++i) lvl = std::max (lvl, block());
+            CHECK (lvl < 1e-4f, "27 mode, Chord hold off: the chord sounds only while held (%.2g)", lvl);
+        }
+    }
+    // the 27 mode's rhythms through the whole plugin
+    {
+        Runner r (48000.0);
+        setReal (param (r.proc, mode), 1.0f);
+        setReal (param (r.proc, tempoSync), 0.0f);
+        setReal (param (r.proc, tempo), 120.0f);
+        setReal (param (r.proc, rhythm27), 0.0f);                                           // Rock
+        setReal (param (r.proc, rhythm27b), 2.0f);                                          // with Waltz (None, Rock, Waltz ...)
+        setReal (param (r.proc, autoBass), 1.0f);
+        r.run (0.1);
+        setReal (param (r.proc, rhythmRun), 1.0f);
+        r.run (6.0, { noteOn (0, 36 + 0), noteOff (3000, 36 + 0) });
+        const auto& st = r.proc.getEngine().rhythmState().stats();
+        CHECK (r.proc.getEngine().rhythmState().running() && std::labs (st.stepsFired - 96) <= 4, "27 mode: Rock with Waltz runs through the plugin (%ld steps in 6 s, 96 expected)", st.stepsFired);
+        CHECK (st.bassNotes > 10 && r.rms (1.0, 6.0) > 0.01, "and the bass and drums sound (%ld bass notes, rms %.4f)", st.bassNotes, r.rms (1.0, 6.0));
+        double mx = 0.0;
+        CHECK (r.finite (mx) && mx <= 1.0, "27 mode with rhythms: finite, peak %.3f", mx);
+        // the 84 control still drives the 84 mode
+        setReal (param (r.proc, mode), 0.0f);
+        r.run (0.2);
+        setReal (param (r.proc, rhythm84), 9.0f);                                           // Waltz of the 84 mode
+        r.run (0.3);
+        CHECK (r.proc.getEngine().rhythmState().running(), "back in the 84 mode the rhythm goes on with the 84 rhythm");
+    }
+    // saved projects: the 27 mode and its two rhythm choices come back
+    {
+        Runner a (48000.0), b (48000.0);
+        setReal (param (a.proc, mode), 1.0f);
+        setReal (param (a.proc, rhythm27), 4.0f);
+        setReal (param (a.proc, rhythm27b), 6.0f);
+        a.run (0.1);
+        juce::MemoryBlock blob;
+        a.proc.getStateInformation (blob);
+        b.proc.setStateInformation (blob.getData(), (int) blob.getSize());
+        CHECK (realValue (param (b.proc, mode)) == 1.0f && realValue (param (b.proc, rhythm27)) == 4.0f && realValue (param (b.proc, rhythm27b)) == 6.0f,
+               "a saved project brings back the 27 mode and both rhythms");
+        b.run (0.3);
+        CHECK (b.proc.isMode27(), "and the plugin is in the 27 mode");
+    }
+    // automation: flipping the mode and the rhythm choices fast stays finite and bounded
+    {
+        Runner r (44100.0);
+        std::mt19937 g (27);
+        setReal (param (r.proc, rhythmRun), 1.0f);
+        setReal (param (r.proc, autoBass), 1.0f);
+        std::vector<Runner::Ev> ev;
+        for (int i = 0; i < 400; ++i) ev.push_back (noteOn (i * 700, 36 + (int) (g() % 12)));
+        for (int i = 0; i < 200; ++i) ev.push_back (noteOn (i * 1400, 60 + (int) (g() % 13)));
+        r.run (6.0, ev, 256, [&] (long)
+        {
+            if (g() % 5 == 0) setReal (param (r.proc, mode), (float) (g() % 2));
+            setReal (param (r.proc, rhythm27), (float) (g() % 6));
+            setReal (param (r.proc, rhythm27b), (float) (g() % 7));
+            setReal (param (r.proc, rhythm84), (float) (g() % 10));
+        });
+        double mx = 0.0;
+        CHECK (r.finite (mx) && mx <= 1.0, "fast flips of the mode and rhythm choices: finite, peak %.3f", mx);
+    }
 }
 
 int main (int argc, char** argv)
@@ -958,6 +1232,7 @@ int main (int argc, char** argv)
     testPlaying();
     testPanelEvents();
     testPanel();
+    testMode27Plugin();
     testDrawingCost();
     testAutomation();
     testRhythmPlugin();

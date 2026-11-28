@@ -98,9 +98,34 @@ namespace HqhDraw
     juce::String noteName (int midi);
 }
 
+// The 27 mode's six rhythm buttons: any two can be on together [V-manual]. They show two controls: "Rhythm (27 chord)" (the
+// first rhythm) and "Second rhythm (27 chord)" (None, or the second). A click on a lit button lifts it (the second one takes the
+// first's place if the first is lifted; one always stays on); a click on an unlit button adds it as the second rhythm, or
+// replaces the second when two are on.
+class HqhRhythmPicker27 : public juce::Component
+{
+public:
+    HqhRhythmPicker27 (juce::RangedAudioParameter& first, juce::RangedAudioParameter& second, juce::StringArray labels, int columns);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    int cellAt (juce::Point<float>) const;
+    void choose (int cell);                           // what a click does (also used by the check)
+    int firstIndex() const { return a; }              // 0 .. 5
+    int secondIndex() const { return b; }             // -1 = none
+    const juce::StringArray& getLabels() const { return labels; }
+private:
+    void setFirst (int i);
+    void setSecond (int i);                           // -1 = None
+    juce::StringArray labels;
+    int columns, a = 0, b = -1;
+    juce::ParameterAttachment attA, attB;
+};
+
 // The 36 chord buttons: 12 roots (circle of fifths, Db to F#) in three rows: Major, Minor, 7th.
 // Mouse down plays the chord (the organ sounds while the button is down); Shift-click in the same column adds or
 // removes a row (two or three fingers together). Mouse up ends it.
+// In the 27 mode only the nine OM-27 roots (Eb Bb F C G D A E B) work, one type at a time; the other three columns are
+// drawn faint and ignore clicks.
 class HqhChordGrid : public juce::Component
 {
 public:
@@ -118,7 +143,7 @@ private:
     bool pressed = false;
 };
 
-// The strum plate: 13 bars, the lowest at the bottom. Press and drag across the bars: every bar entered sounds once, in
+// The strum plate: 13 bars (12 in the 27 mode: the top bar is drawn faint and does nothing), the lowest at the bottom. Press and drag across the bars: every bar entered sounds once, in
 // either direction; a tap sounds one. The bars glow with their level and show the note they play.
 class HqhPlate : public juce::Component
 {
@@ -139,6 +164,7 @@ public:
     // A number that changes when what the plate shows changes (levels, chord), so the panel redraws it only then.
     int signature() const;
 private:
+    int signatureMode() const;
     HarmoniqhordAudioProcessor& proc;
     int current = -1;
 };

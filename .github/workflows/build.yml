@@ -32,7 +32,7 @@ jobs:
           fi
           # ctest -V puts "1: " in front of every line the test prints; the patterns allow it and the annotations drop it.
           echo "::notice::ENGINE-TEST: $(grep -h 'engine tests:' engine-test.log | head -n 1 | sed -E 's/^[0-9]+: //')"
-          grep -hE "^([0-9]+: )?(control ids|chord table|plate mapping|plate levels|decay tilt|quality switch|click check|jump check|aliasing|stability:|organ rms|engine cpu)" engine-test.log \
+          grep -hE "^([0-9]+: )?(control ids|chord table|plate mapping|27 mode plate|plate levels|decay tilt|quality switch|click check|jump check|aliasing|stability:|organ rms|engine cpu)" engine-test.log \
             | sed -E 's/^[0-9]+: //' | while IFS= read -r line; do echo "::notice::ENGINE-TEST: $line"; done
 
   plugin-check:

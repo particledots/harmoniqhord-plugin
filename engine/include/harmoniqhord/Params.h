@@ -12,6 +12,7 @@ namespace hqh
 {
     inline constexpr int kNumGates  = 13;     // one gate per touch contact of the plate [V-circuit]
     inline constexpr int kNumGroups = 4;      // the four decay groups = the four octaves of the plate [I]
+    inline constexpr int kNumGates27 = 12;    // the 27-chord mode: 12 touch circuits, no top-root bar [V-schematic: "same circuit x12"]
 
     enum HeldNote   { HeldRings = 0, HeldHolds = 1 };
     enum ChordNotes { ChordNotesThree = 0, ChordNotesAll = 1 };
@@ -35,6 +36,7 @@ namespace hqh
         float brightness = 0.70f;
         float rhythmVolume = 0.50f;    // the drums (milestone 2)
         float bassVolume = 0.50f;      // the auto bass (milestone 2)
+        int mode27 = 0;                // 1 = the "27 chord" mode (milestone 3): 12 bars, 9 roots x 3 types, one voice, chord memory
         int heldNote = HeldRings;
         int plateOctave = 0;
         int chordNotes = ChordNotesThree;
@@ -76,6 +78,21 @@ namespace hqh
         }
         const double norm = 1.0 / std::sqrt (sum / kNumGates);
         for (int k = 0; k < kNumGates; ++k) out[k] = (float) (g[k] * norm);
+    }
+
+    // The 27-chord mode [V-schematic, read by eye]: the same four output resistor values (33K, 24K, 18K, 10K) in groups of THREE
+    // (R13-R15, R16-R18, R19-R21, R22-R24), 12 bars; the 13th (top-root) bar does not exist and gets no gain.
+    inline int levelGroup27 (int gate) { return gate / 3 > 3 ? 3 : gate / 3; }
+    inline void gateGains27 (float* out)
+    {
+        double g[kNumGates27], sum = 0.0;
+        for (int k = 0; k < kNumGates27; ++k)
+        {
+            g[k] = kGateOutputKOhm[kNumLevelGroups - 1] / kGateOutputKOhm[levelGroup27 (k)];
+            sum += g[k] * g[k];
+        }
+        const double norm = 1.0 / std::sqrt (sum / kNumGates27);
+        for (int k = 0; k < kNumGates; ++k) out[k] = k < kNumGates27 ? (float) (g[k] * norm) : 0.0f;
     }
 
     // Time constant (seconds) of a gate's decay: Sustain sets it on an exponential curve, Decay tilt scales it by a power

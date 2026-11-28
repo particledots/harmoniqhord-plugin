@@ -336,6 +336,70 @@ void HqhButton::mouseUp (const juce::MouseEvent&)
     if (onRelease) onRelease();
 }
 
+// ------------------------------------------------------------------------------------------------ 27 mode rhythm buttons
+
+HqhRhythmPicker27::HqhRhythmPicker27 (juce::RangedAudioParameter& first, juce::RangedAudioParameter& second, juce::StringArray l, int cols)
+    : labels (std::move (l)), columns (juce::jmax (1, cols)),
+      attA (first, [this] (float v) { a = juce::jlimit (0, labels.size() - 1, juce::roundToInt (v)); repaint(); }, nullptr),
+      attB (second, [this] (float v) { b = juce::roundToInt (v) - 1; if (b >= labels.size()) b = -1; repaint(); }, nullptr)
+{
+    attA.sendInitialUpdate();
+    attB.sendInitialUpdate();
+}
+
+int HqhRhythmPicker27::cellAt (juce::Point<float> p) const
+{
+    const int n = labels.size();
+    const int rowsN = (n + columns - 1) / columns;
+    const int c = juce::jlimit (0, columns - 1, (int) (p.x / (float) getWidth() * (float) columns));
+    const int r = juce::jlimit (0, rowsN - 1, (int) (p.y / (float) getHeight() * (float) rowsN));
+    return juce::jmin (n - 1, r * columns + c);
+}
+
+void HqhRhythmPicker27::setFirst (int i)  { attA.setValueAsCompleteGesture ((float) i); }
+void HqhRhythmPicker27::setSecond (int i) { attB.setValueAsCompleteGesture ((float) (i + 1)); }
+
+void HqhRhythmPicker27::choose (int i)
+{
+    if (! isEnabled() || i < 0 || i >= labels.size()) return;
+    if (i == a)
+    {
+        if (b >= 0) { const int keep = b; setFirst (keep); setSecond (-1); a = keep; b = -1; }      // the second takes the first's place
+        return;                                                                                       // (one always stays on)
+    }
+    if (i == b) { setSecond (-1); b = -1; return; }
+    setSecond (i);                                                                                    // adds, or replaces the second
+    b = i;
+}
+
+void HqhRhythmPicker27::mouseDown (const juce::MouseEvent& e) { choose (cellAt (e.position)); }
+
+void HqhRhythmPicker27::paint (juce::Graphics& g)
+{
+    const ScopedOrigin origin (this);
+    const auto bnds = getLocalBounds().toFloat();
+    const int n = labels.size();
+    const int rowsN = (n + columns - 1) / columns;
+    const float gap = 4.0f;
+    const float cw = (bnds.getWidth() - gap * (float) (columns - 1)) / (float) columns;
+    const float ch = (bnds.getHeight() - gap * (float) (rowsN - 1)) / (float) rowsN;
+    for (int i = 0; i < n; ++i)
+    {
+        const int c = i % columns, r = i / columns;
+        const auto cell = juce::Rectangle<float> (bnds.getX() + (float) c * (cw + gap), bnds.getY() + (float) r * (ch + gap), cw, ch).reduced (0.5f);
+        const bool on = i == a || i == b;
+        if (on)
+        {
+            g.setColour (lampFill());
+            g.fillRoundedRectangle (cell, cell.getHeight() * 0.5f);
+        }
+        g.setColour (on ? lamp() : gold());
+        g.drawRoundedRectangle (cell, cell.getHeight() * 0.5f, on ? 1.1f : 0.7f);
+        textIn (g, labels[i], font (11.0f, false, 1.0f), cell.getCentreX(), cell.getCentreY() + 4.0f,
+                on ? text() : muted(), juce::Justification::centred);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ chord grid
 
 HqhChordGrid::HqhChordGrid (HarmoniqhordAudioProcessor& p) : proc (p)
@@ -354,14 +418,26 @@ void HqhChordGrid::paint (juce::Graphics& g)
     const auto chord = proc.getChord();
     const bool held = proc.isChordHeld();
     const auto clip = g.getClipBounds();
+    const bool m27 = proc.isMode27();
     for (int row = 0; row < rows; ++row)
         for (int col = 0; col < columns; ++col)
         {
             const int pc = hqh::kButtonRoots[col];
-            const bool sameRoot = pc == chord.root;
-            const bool lit = sameRoot && (chord.rows & (1 << row)) != 0;
             const auto r = buttonBounds (col, row);
             if (! clip.intersects (r.expanded (3.0f).getSmallestIntegerContainer())) continue;       // (only what is being redrawn)
+            if (m27 && ! hqh::root27Available (pc))
+            {
+                // the OM-27 has no such button: faint, like the controls that do not exist yet
+                g.setColour (skirt().withAlpha (dimAlpha + 0.1f));
+                g.fillRoundedRectangle (r, 6.0f);
+                g.setColour (gold().withAlpha (dimAlpha));
+                g.drawRoundedRectangle (r, 6.0f, 0.8f);
+                textIn (g, hqh::kRootNames[pc], font (11.0f, false, 1.0f), r.getCentreX(), r.getCentreY() + 4.0f,
+                        muted().withAlpha (dimAlpha), juce::Justification::centred);
+                continue;
+            }
+            const bool sameRoot = pc == chord.root;
+            const bool lit = sameRoot && (chord.rows & (1 << row)) != 0;
             if (lit && held)
             {
                 g.setColour (lamp().withAlpha (0.18f));
@@ -385,10 +461,12 @@ void HqhChordGrid::press (int col, int row, bool shift)
 {
     if (col < 0 || col >= columns || row < 0 || row >= rows) return;
     const int pc = hqh::kButtonRoots[col];
+    const bool m27 = proc.isMode27();
+    if (m27 && ! hqh::root27Available (pc)) return;       // no such button on the OM-27
     const int bit = 1 << row;
     const auto now = proc.getChord();
     int newRows = bit;
-    if (shift && now.root == pc)
+    if (shift && now.root == pc && ! m27)                 // (the 27 mode takes one type at a time)
     {
         newRows = now.rows ^ bit;                         // one more finger, or one finger lifted
         if (newRows == 0) newRows = bit;
@@ -429,6 +507,8 @@ juce::Rectangle<float> HqhPlate::barBounds (int gate) const
     return { 0.5f, (float) (bars - 1 - gate) * (barH + barGap) + 0.5f, (float) getWidth() - 1.0f, barH };
 }
 
+int HqhPlate::signatureMode() const { return proc.isMode27() ? 1 : 0; }
+
 int HqhPlate::gateAt (float y) const
 {
     const int row = juce::jlimit (0, bars - 1, (int) std::floor (y / (barH + barGap)));
@@ -443,7 +523,7 @@ int HqhPlate::signature() const
         h = h * 31 + (int) (d.level[(size_t) k].load (std::memory_order_relaxed) * 24.0f);
     const auto c = proc.getChord();
     const auto p = proc.readParams();
-    return h * 31 + c.root + 16 * c.rows + 256 * p.chordNotes + 1024 * (p.plateOctave + 2);
+    return h * 31 + c.root + 16 * c.rows + 256 * p.chordNotes + 1024 * (p.plateOctave + 2) + 8192 * signatureMode();
 }
 
 void HqhPlate::paint (juce::Graphics& g)
@@ -452,10 +532,20 @@ void HqhPlate::paint (juce::Graphics& g)
     const auto chord = proc.getChord();
     const auto P = proc.readParams();
     const auto& d = proc.getEngine().display();
+    const bool m27 = proc.isMode27();
     for (int k = 0; k < bars; ++k)
     {
         const auto r = barBounds (k);
         if (! g.getClipBounds().intersects (r.getSmallestIntegerContainer())) continue;
+        if (m27 && k >= hqh::kNumGates27)
+        {
+            // the OM-27 plate has 12 bars: the top one is not there
+            g.setColour (skirt().withAlpha (dimAlpha + 0.1f));
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (gold().withAlpha (dimAlpha));
+            g.drawRoundedRectangle (r, 3.0f, 0.7f);
+            continue;
+        }
         const float level = juce::jlimit (0.0f, 1.0f, d.level[(size_t) k].load (std::memory_order_relaxed) * 1.15f);
         g.setColour (skirt());
         g.fillRoundedRectangle (r, 3.0f);
@@ -464,7 +554,7 @@ void HqhPlate::paint (juce::Graphics& g)
             g.setColour (lamp().withAlpha (0.85f * level));
             g.fillRoundedRectangle (r, 3.0f);
         }
-        const int midi = hqh::gateMidi (chord.root, chord.rows, P.chordNotes == hqh::ChordNotesAll, P.plateOctave, k);
+        const int midi = hqh::gateMidi (chord.root, chord.rows, P.chordNotes == hqh::ChordNotesAll && ! m27, P.plateOctave, k);
         const bool isRoot = ((midi - chord.root) % 12 + 12) % 12 == 0;
         g.setColour (isRoot ? goldText() : gold());
         g.drawRoundedRectangle (r, 3.0f, isRoot ? 1.0f : 0.7f);
@@ -477,13 +567,15 @@ void HqhPlate::paint (juce::Graphics& g)
 
 void HqhPlate::strumDown (int gate)
 {
-    if (gate < 0 || gate >= bars) return;
+    if (gate < 0 || gate >= (proc.isMode27() ? hqh::kNumGates27 : bars)) return;
     current = gate;
     proc.guiPlateOn (gate);
 }
 
 void HqhPlate::strumMove (int gate)
 {
+    const int top = proc.isMode27() ? hqh::kNumGates27 : bars;
+    if (gate >= top) gate = top - 1;                              // (a bar that is not there: stay on the last one)
     if (current < 0 || gate < 0 || gate >= bars || gate == current) return;
     const int step = gate > current ? 1 : -1;
     for (int k = current + step; k != gate + step; k += step)      // every bar entered fires once

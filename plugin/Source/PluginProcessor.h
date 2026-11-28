@@ -2,8 +2,8 @@
 // the engine its blocks. It contains no sound-making code.
 //
 // MIDI map (Logic naming, middle C = C3 = MIDI 60; every channel):
-//   C3 .. C4  (60 .. 72)  the 13 bars of the strum plate (velocity set by the Velocity control)
-//   C1 .. B1  (36 .. 47)  chord root; a held root key plays the organ
+//   C3 .. C4  (60 .. 72)  the 13 bars of the strum plate (velocity set by the Velocity control); in the 27 mode C4 does nothing
+//   C1 .. B1  (36 .. 47)  chord root; a held root key plays the organ (27 mode: only Eb Bb F C G D A E B; the others do nothing)
 //   C2, D2, E2 (48, 50, 52)  row keys Major, Minor, 7th (hold together for the other four chord types; none = major)
 //   F2 (53), CC 123, CC 120  Instant off
 // Anything else is ignored.
@@ -63,6 +63,8 @@ public:
     struct Chord { int root = 0; int rows = hqh::RowMajor; };
     Chord getChord() const { const int v = chordPacked.load(); return { v & 15, v >> 4 }; }
     bool isChordHeld() const { return chordHeldFlag.load(); }    // a chord button or chord key is down
+    // The 27-chord mode (milestone 3): 12 bars, nine roots, one chord type at a time, one voice, chord memory.
+    bool isMode27() const { return pMode != nullptr && pMode->load (std::memory_order_relaxed) > 0.5f; }
 
     // ---- panel events (message thread) -------------------------------------------------------------------------
     // The mouse. They reach the audio thread through a lock-free queue; the audio thread never waits.
@@ -99,6 +101,7 @@ private:
     std::atomic<float> *pVolume {}, *pTune {}, *pVoice1 {}, *pVoice2 {}, *pSustain {}, *pChordVol {}, *pRoot {}, *pMajor {}, *pMinor {},
                        *pSeventh {}, *pHold {}, *pInstantOff {}, *pHeld {}, *pVelocity {}, *pOctave {}, *pTilt {}, *pSmear {},
                        *pVibRate {}, *pVibDepth {}, *pBright {}, *pChordNotes {}, *pQuality {};
+    std::atomic<float> *pMode {}, *pRhythm27 {}, *pRhythm27b {};
     std::atomic<float> *pRhythmVol {}, *pTempo {}, *pTempoSync {}, *pRhythm84 {}, *pRun {}, *pSyncStart {}, *pAutoBass {}, *pBassVol {};
     std::atomic<float> hostBpmShown { 0.0f };
     void updateRhythm();                              // tempo, the host's position, the rhythm controls: once per block
@@ -108,6 +111,7 @@ private:
     std::atomic<bool> chordHeldFlag { false };
     std::atomic<int> lastParamChord { -1 };           // -1: read the controls at the next block
     bool lastInstantOff = false;
+    int lastModeSeen = -1;
     bool guiChordIsDown = false;
     int rowKeys = 0;
     int rootStack[12] = {};

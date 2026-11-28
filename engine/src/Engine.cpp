@@ -84,7 +84,7 @@ namespace hqh
 
     // ------------------------------------------------------------------------------------------------ engine
 
-    Engine::Engine() { gateGains (gateGain); }
+    Engine::Engine() { gateGains (gateGain); gateGains27 (gateGain27); }
 
     void Engine::prepare (double sampleRate)
     {
@@ -110,6 +110,7 @@ namespace hqh
         lfo = 0.0f;
         chordHeld = false;
         organMuted = false;
+        latched = false;
         for (int k = 0; k < kNumGates; ++k) { srcDown[k] = false; srcSmear[k] = 0.0f; }
         paths[0].factor = P.quality == QualityHigh ? 4 : 2;
         const auto& t = paths[0].factor == 4 ? taps4 : taps2;
@@ -123,7 +124,10 @@ namespace hqh
 
     void Engine::setParams (const Params& p)
     {
+        // Changing mode: everything fades out in 5 ms first (the bars, the voices and the chord change meaning; no click).
+        const bool modeChanged = p.mode27 != P.mode27;
         P = p;
+        if (modeChanged) { instantOff(); syncRhythmChord(); }
         sVolume.t = p.volume;
         sTune.t = p.tuneCents;
         sV1.t = p.voice1;
@@ -153,8 +157,12 @@ namespace hqh
 
     void Engine::setChordState (bool held, bool active)
     {
+        // The OM-27's chord memory [V-manual]: with memory on, a chord keeps sounding after the button is let go. Here "memory on"
+        // is Chord hold (active while nothing is held). A new press changes the chord; Instant off ends it.
+        if (held && ! chordHeld && P.mode27) latched = true;
         chordHeld = held;
         chordActive = active;
+        if (! active) latched = false;
         if (! held) organMuted = false;
         syncRhythmChord();
     }
@@ -187,12 +195,14 @@ namespace hqh
 
     void Engine::gateOn (int gate, float velocity01)
     {
-        if (gate < 0 || gate >= kNumGates || killing || ! chordActive) return;
+        const int top = numGates();
+        if (gate < 0 || gate >= top || killing || ! chordActive) return;
         if (srcDown[gate]) gateOffInternal (gate);
         const float a = strikeLevel (P.velocity, velocity01);
         const float sm = P.smear;
-        const bool all = P.chordNotes == ChordNotesAll;
-        auto hz = [&] (int k) { return (float) midiToHz (gateMidi (chordRoot, chordRows, all, P.plateOctave, k)); };
+        const bool all = allNotesNow();
+        const int rows = rowsNow();
+        auto hz = [&] (int k) { return (float) midiToHz (gateMidi (chordRoot, rows, all, P.plateOctave, k)); };
         srcDown[gate] = true;
         srcSmear[gate] = sm;
         forEachCore ([&] (Core& c)
@@ -201,7 +211,7 @@ namespace hqh
             if (sm > 0.0f)
             {
                 if (gate > 0) trigger (c, gate - 1, a * sm, hz (gate - 1));
-                if (gate < kNumGates - 1) trigger (c, gate + 1, a * sm, hz (gate + 1));
+                if (gate < top - 1) trigger (c, gate + 1, a * sm, hz (gate + 1));
             }
         });
     }
@@ -245,6 +255,7 @@ namespace hqh
             p.core.lp1 = p.core.lp2 = 0.0f;
         }
         for (int k = 0; k < kNumGates; ++k) srcDown[k] = false;
+        latched = false;                       // Instant off ends a latched chord (the manual: it silences the chord)
         organMuted = chordHeld;                // a held chord button stays quiet until it is pressed again
         rhythm.silence();                      // the drums and the bass go too; the rhythm's clock keeps running
     }
@@ -292,7 +303,7 @@ namespace hqh
         const double fsOs = fs * factor;
         f.incScale = (float) (std::exp2 ((double) sTune.v / 1200.0) / fsOs);
         f.vib = vibNow;
-        f.g1 = sV1.v * kGateGain;
+        f.g1 = P.mode27 ? 0.0f : sV1.v * kGateGain;       // the OM-27 has one voice (the harp): Voice 2's plain voice [I]
         f.g2 = sV2.v * kGateGain;
         f.og = sChordVol.v * kOrganGain;
         f.master = sVolume.v * killGain;
@@ -306,12 +317,12 @@ namespace hqh
         f.organAtk = (float) (1.0 - std::exp (-1.0 / (kOrganAttack * fsOs)));
         f.organRel = (float) (1.0 - std::exp (-1.0 / (kOrganRelease * fsOs)));
         int iv[4];
-        const int n = chordIntervals (chordRows, P.chordNotes == ChordNotesAll, iv);
+        const int n = chordIntervals (rowsNow(), allNotesNow(), iv);
         f.organN = n;
         for (int i = 0; i < n; ++i)
             f.organFreq[i] = (float) midiToHz (kPlateBaseMidi + chordRoot + iv[i]);
         // With the rhythm running, the organ plays the pattern's stabs instead of a held block [brief, section 4]
-        f.organOn = chordHeld && ! organMuted && (! rhythm.running() || rhythm.stabOpen());
+        f.organOn = (chordHeld || (P.mode27 && latched)) && ! organMuted && (! rhythm.running() || rhythm.stabOpen());
         f.hold = P.heldNote == HeldHolds;
         return f;
     }
@@ -322,6 +333,7 @@ namespace hqh
         for (int j = 0; j < p.factor; ++j)
         {
             float s1 = 0.0f, s2 = 0.0f;
+            const float* gains = P.mode27 ? gateGain27 : gateGain;
             for (int k = 0; k < kNumGates; ++k)
             {
                 Gate& g = c.gates[k];
@@ -338,7 +350,7 @@ namespace hqh
                 }
                 const float inc2 = std::min (0.45f, g.freqHz * fr.incScale);
                 const float inc1 = std::min (0.45f, inc2 * fr.vib);
-                const float lv = g.level * gateGain[k];          // the bar's loudness (its output resistor group)
+                const float lv = g.level * gains[k];          // the bar's loudness (its output resistor group)
                 s1 += lv * square (g.phase1, inc1);
                 s2 += lv * square (g.phase2, inc2);
                 g.phase1 += inc1; if (g.phase1 >= 1.0f) g.phase1 -= 1.0f;
