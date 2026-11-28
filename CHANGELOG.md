@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0: milestone 4, third slice: Ratch, Oct and Cond lanes, edit buttons (waiting for a test in Logic)
+## 0.6.0: milestone 4, third slice: Ratch, Oct and Cond lanes, edit buttons (tested in Logic on both Macs, 2026-11-28: works)
 
 - **Three new lanes** under the four from 0.5.0, in the mock-up's order (Pitch, Prob, **Ratch**, Gate, Accent, **Oct**, **Cond**).
   Click a cell to step it to its next value (right-click or Shift-click: the one before); drag sideways to paint that value
@@ -20,6 +20,7 @@
   hidden-panel layout are unchanged. With the new lanes at their starting values the bass is exactly the 0.5.0 bass.
 - Still dimmed artwork: Chain, Swing, Loop, Roll.
 - Engine self-test: 1479 checks (52 new).
+- Tested: M4 Mac mini (Logic 11.2.2) and Intel Mac (Logic 10.7.8): Ratch, Oct, Cond, Mutate / Undo, Reverse, Transpose, save and reopen all as described. Intel CPU under 10%. Feedback: the cells are small and hard to see while editing.
 
 ## 0.5.0: milestone 4, second slice: the step lanes of the Bass sequencer (tested in Logic on both Macs, 2026-11-28: works)
 

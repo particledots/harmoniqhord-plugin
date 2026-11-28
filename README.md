@@ -14,7 +14,8 @@ dimmed parts of the Bass sequencer section are still to come.
 **Version 0.5.0 (milestone 4, second slice: Sequenced bass with pattern buttons 1 to 16 and the Pitch, Prob, Gate and Accent
 lanes, Root, Prob / Gate / Accent knobs) was tested in Logic on both Macs on 2026-11-28 and works.**
 **Version 0.6.0 (milestone 4, third slice: the Ratch, Oct and Cond lanes, the Reverse / Inverse / Transpose / Mutate edit
-buttons and Undo) is built and waiting for a test in Logic.** Still dimmed: Chain, Swing, Loop, Roll.
+buttons and Undo) was tested in Logic on both Macs on 2026-11-28 and works** (Intel CPU under 10%). Still dimmed: Chain, Swing,
+Loop, Roll. Known: the lane cells are small and hard to read while editing (to be addressed in the next slice).
 
 ## Playing it
 
