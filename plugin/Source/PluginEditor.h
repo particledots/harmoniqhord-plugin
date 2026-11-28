@@ -29,7 +29,7 @@ public:
     static bool dimmedIn27 (const juce::String& id);
     void syncMode();                                  // notices a change of mode (the 30-a-second timer calls it; the check too)
     HqhButton* getInstantOff() { return instantOffButton; }
-    // The Bass sequencer section (milestone 4): shown or hidden by the BASS SEQ switch in the header. Hidden, Rhythm and Keyboard
+    // The Bass sequencer section (milestone 4): shown or hidden by the BASS SEQ switch in the header. Hidden, Rhythm
     // sit where they sat in 0.3.0; shown, they sit seqExtra units lower. A change of layout calls onLayoutChanged (the editor
     // then resizes the window).
     std::function<void()> onLayoutChanged;
@@ -40,7 +40,10 @@ public:
     juce::ComboBox& getRootBox() { return rootBox; }
     HqhLane& getLane (int i) { return *lanes[i]; }
     HqhButton& getEditButton (int i) { return *editButtons[i]; }       // 0 Reverse, 1 Inverse, 2 Transpose, 3 Mutate
-    HqhButton& getUndoButton() { return *undoButton; }      // by lane number: 0 Pitch, 1 Prob, 2 Gate, 3 Accent, 4 Ratch, 5 Oct, 6 Cond
+    HqhButton& getUndoButton() { return *undoButton; }
+    HqhToggle& getChainToggle() { return chainToggle; }
+    HqhChainRow& getChainRow() { return *chainRow; }
+    HqhChainReadout& getChainReadout() { return *chainReadout; }      // by lane number: 0 Pitch, 1 Prob, 2 Gate, 3 Accent, 4 Ratch, 5 Oct, 6 Cond
     int panelHeight() const { return HqhStyle::panelHeightFor (proc.isSeqShown()); }
     void applyLayout();                               // places everything for the shown / hidden state
     void refreshTexts() { updateTexts(); }
@@ -50,7 +53,7 @@ public:
     static juce::Array<juce::Rectangle<int>> liveAreas();
     // All controls' places, for the check program
     // dim: 0 live, 2 = later (1 was Rhythm, now live). group: 0 always where it is, 1 = in the Bass sequencer section (only there
-    // when it is shown), 2 = in the lower rows (Rhythm, Keyboard: moves down when the section is shown). cy is the place with the
+    // when it is shown), 2 = in the lower rows (Rhythm: moves down when the section is shown). cy is the place with the
     // section hidden. ring: the knob's gold ring (31 = the usual knob; the Bass sequencer's are smaller).
     struct KnobSpec { const char* id; const char* name; float cx, cy; int dim; int group = 0; float ring = 31.0f; };
     static float knobCy (const KnobSpec& k, bool seqShown) { return k.cy + ((k.group == 2 && seqShown) ? (float) HqhStyle::seqExtra : 0.0f); }
@@ -96,6 +99,10 @@ private:
     int laneSig[7] = { 0, 0, 0, 0, 0, 0, 0 };
     std::unique_ptr<HqhButton> editButtons[4];        // Reverse, Inverse, Transpose, Mutate
     std::unique_ptr<HqhButton> undoButton;
+    HqhToggle chainToggle { "CHAIN", false };         // Chain on / off (saved with the project, not a control)
+    std::unique_ptr<HqhChainRow> chainRow;
+    std::unique_ptr<HqhChainReadout> chainReadout;
+    int chainSig = 0, chainReadSig = 0;
     std::vector<juce::Component*> seqParts;           // the second slice's controls: only there when the section is shown
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> lowParts;     // Rhythm's controls and where they sit with the section hidden
 

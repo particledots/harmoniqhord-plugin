@@ -350,6 +350,103 @@ void HqhToggle::paint (juce::Graphics& g)
     textIn (g, label, font (11.0f, false, 1.2f), r.getX() + 27.0f, r.getCentreY() + 4.0f, on ? text() : soft(), juce::Justification::centredLeft);
 }
 
+// ------------------------------------------------------------------------------------------------ the chain row
+
+HqhChainRow::HqhChainRow (HarmoniqhordAudioProcessor& p) : proc (p)
+{
+    setSize (HqhLane::bandW, juce::roundToInt (HqhLane::cellH));
+}
+
+int HqhChainRow::cellAt (float x) const
+{
+    return juce::jlimit (0, hqh::kSeqPatterns - 1, (int) std::floor ((x + (HqhLane::stepPitch - HqhLane::cellW) * 0.5f) / HqhLane::stepPitch));
+}
+
+juce::String HqhChainRow::cellText (int plays) const { return plays <= 0 ? juce::String ("-") : juce::String (plays) + "x"; }
+
+void HqhChainRow::stepCell (int pattern, int direction)
+{
+    int v = proc.getChainPlays (pattern) + (direction < 0 ? -1 : 1);
+    if (v > maxPlays) v = 0;
+    if (v < 0) v = maxPlays;
+    proc.setChainPlays (pattern, v);
+    repaint();
+}
+
+void HqhChainRow::resetCell (int pattern) { proc.setChainPlays (pattern, 0); repaint(); }
+
+void HqhChainRow::mouseDown (const juce::MouseEvent& e)
+{
+    if (! isEnabled()) return;
+    lastCell = cellAt (e.position.x);
+    stepCell (lastCell, (e.mods.isRightButtonDown() || e.mods.isShiftDown()) ? -1 : 1);
+    dragValue = proc.getChainPlays (lastCell);
+}
+
+void HqhChainRow::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! isEnabled() || lastCell < 0) return;
+    const int cell = cellAt (e.position.x);
+    const int dir = cell >= lastCell ? 1 : -1;
+    for (int c = lastCell; c != cell + dir; c += dir) proc.setChainPlays (c, dragValue);
+    lastCell = cell;
+    repaint();
+}
+
+void HqhChainRow::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (isEnabled()) resetCell (cellAt (e.position.x));
+}
+
+int HqhChainRow::signature() const
+{
+    int h = 29;
+    for (int i = 0; i < hqh::kSeqPatterns; ++i) h = h * 31 + proc.getChainPlays (i);
+    return h * 31 + (proc.isChainOn() ? 1 : 0) + 2 * proc.getSeqPattern() + 64 * (proc.getChainNow() + 2);
+}
+
+void HqhChainRow::paint (juce::Graphics& g)
+{
+    const ScopedOrigin origin (this);
+    const float a = proc.isChainOn() ? 1.0f : 0.6f;
+    const int chosen = proc.getSeqPattern(), now = proc.getChainNow();
+    for (int c = 0; c < hqh::kSeqPatterns; ++c)
+    {
+        const auto r = juce::Rectangle<float> ((float) c * HqhLane::stepPitch, 0.0f, HqhLane::cellW, HqhLane::cellH).reduced (0.5f);
+        const int v = proc.getChainPlays (c);
+        g.setColour (skirt().withAlpha (a));
+        g.fillRoundedRectangle (r, 3.0f);
+        if (v > 0)
+        {
+            g.setColour (gold().withAlpha (0.12f + 0.07f * (float) v));
+            g.fillRoundedRectangle (r.reduced (1.0f), 2.5f);
+        }
+        const bool hot = proc.isChainOn() && c == now;
+        g.setColour (hot ? lamp() : (c == chosen ? gold().withAlpha (0.8f) : skirtLine().withAlpha (a)));
+        g.drawRoundedRectangle (r, 3.0f, (hot || c == chosen) ? 1.2f : 0.8f);
+        textIn (g, cellText (v), font (10.5f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.8f, (v > 0 ? text() : faint()).withAlpha (a), juce::Justification::centred);
+    }
+}
+
+int HqhChainReadout::signature() const
+{
+    int h = 7;
+    for (int i = 0; i < hqh::kSeqPatterns; ++i) h = h * 31 + proc.getChainPlays (i);
+    return h * 31 + (proc.isChainOn() ? 1 : 0);
+}
+
+void HqhChainReadout::paint (juce::Graphics& g)
+{
+    const ScopedOrigin origin (this);
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const float a = proc.isChainOn() ? 1.0f : 0.5f;
+    g.setColour (gold().withAlpha (a));
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 0.7f);
+    g.setColour (text().withAlpha (a));
+    g.setFont (font (10.5f, false, 0.8f));
+    g.drawText (proc.chainOrderText(), r.reduced (10.0f, 0.0f).translated (0.0f, 1.0f), juce::Justification::centred, true);
+}
+
 // ------------------------------------------------------------------------------------------------ 27 mode rhythm buttons
 
 HqhRhythmPicker27::HqhRhythmPicker27 (juce::RangedAudioParameter& first, juce::RangedAudioParameter& second, juce::StringArray l, int cols)
@@ -737,7 +834,7 @@ void HqhLane::paint (juce::Graphics& g)
             const bool hotCell = c == playing && inBar;
             g.setColour (hotCell ? lamp() : skirtLine().withAlpha (a));
             g.drawRoundedRectangle (r, 3.0f, hotCell ? 1.2f : 0.8f);
-            textIn (g, cellText (v), font (9.0f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.2f,
+            textIn (g, cellText (v), font (10.5f, false, 0.2f), r.getCentreX(), r.getCentreY() + 3.8f,
                     ((plain || ! canPlay) ? faint() : text()).withAlpha (plain ? a * 0.9f : a), juce::Justification::centred);
             continue;
         }
@@ -752,7 +849,7 @@ void HqhLane::paint (juce::Graphics& g)
         g.setColour (hot ? lamp() : skirtLine().withAlpha (a));
         g.drawRoundedRectangle (r, 3.0f, hot ? 1.2f : 0.8f);
         if (lane == hqh::LanePitch)
-            textIn (g, HqhDraw::noteName (proc.seqPitchNow (v)), font (8.5f, false, 0.0f), r.getCentreX(), r.getCentreY() + 3.0f,
+            textIn (g, HqhDraw::noteName (proc.seqPitchNow (v)), font (10.0f, false, 0.0f), r.getCentreX(), r.getCentreY() + 3.0f,
                     (canPlay ? text() : faint()).withAlpha (a), juce::Justification::centred);
     }
 }

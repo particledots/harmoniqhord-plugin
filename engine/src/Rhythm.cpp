@@ -205,6 +205,9 @@ namespace hqh
         bassSet_.gateAmt = std::min (1.0f, std::max (0.0f, s.bass.gateAmt));
         bassSet_.accentAmt = std::min (1.0f, std::max (0.0f, s.bass.accentAmt));
         bassSet_.seq = s.bass.seq;
+        bassSet_.chainOn = s.bass.chainOn;
+        for (int i = 0; i < kSeqPatterns; ++i) bassSet_.chainPlays[i] = (std::uint8_t) std::min (kChainMaxPlays, (int) s.bass.chainPlays[i]);
+        if (s.bass.chainOn) for (int i = 0; i < kSeqPatterns; ++i) bassSet_.chainPats[i] = s.bass.chainPats[i];     // (only copied while it is used)
 
         if (s.mode27 != curMode27_ || s.pattern != curA_ || s.pattern2 != curB_)
         {
@@ -329,7 +332,7 @@ namespace hqh
             if (autoBass_ && chordActive_)
             {
                 const BassNote n = bassSlot (d, passBase_ + absStep, root_, rows_, bassSet_);
-                if (bassSet_.seqOn) stats_.lastBassIdx = bassStepIndex (passBase_ + absStep, d.steps, bassSet_);
+                if (bassSet_.seqOn) { stats_.lastBassIdx = bassStepIndex (passBase_ + absStep, d.steps, bassSet_); stats_.lastBassPat = bassChainPattern (passBase_ + absStep, d.steps, bassSet_); }
                 ratchLeft_ = 0;                                  // hits of the step before are over (they all fall inside it)
                 if (n.play)
                 {

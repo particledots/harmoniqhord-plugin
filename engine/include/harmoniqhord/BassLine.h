@@ -61,6 +61,11 @@ namespace hqh
         float gateAmt = 0.5f;            // Gate knob: the middle = as drawn
         float accentAmt = 0.5f;          // Accent knob: how much louder accented steps are
         SeqPattern seq;
+        // Chain (fourth slice): when on and any pattern has plays, the pattern that plays on each bar is picked from chainPats by chainPlays;
+        // `seq` (the chosen pattern) is then only what the panel shows and edits. chainPats is only filled while the chain is on.
+        bool chainOn = false;
+        std::uint8_t chainPlays[kSeqPatterns] = {};
+        SeqPattern chainPats[kSeqPatterns];
         // the plain bass of milestone 2 and 3: nothing changes
         bool isPlain() const { return direction == DirForward && vary <= 0.0f && ! seqOn; }
     };
@@ -75,6 +80,9 @@ namespace hqh
 
     // Which step of the pattern's bass row slot k reads (0 .. steps - 1). k may be negative (a count-in before bar 1).
     int bassStepIndex (long long k, int steps, const BassSettings&);
+
+    // The pattern (0 to 15) the chain plays at slot k, or -1 when the chain is off, empty, or the bass is not the Sequenced bass. steps = the rhythm's bar length.
+    int bassChainPattern (long long k, int steps, const BassSettings&);
 
     // What slot k plays for a chord (root = pitch class 0 .. 11, rows = the chord type bits): a note or a rest.
     BassNote bassSlot (const PatternDef&, long long k, int root, int rows, const BassSettings&);

@@ -25,14 +25,14 @@ namespace HqhStyle
     inline juce::Colour pointer()     { return juce::Colour (0xFF161514); }
     inline juce::Colour menu()        { return juce::Colour (0xFF16161A); }   // pop-up menus
 
-    inline constexpr float dimAlpha = 0.38f;        // a control that does not exist yet (Rhythm, Keyboard, 27 chord)
+    inline constexpr float dimAlpha = 0.38f;        // a control that does not exist yet (27 chord)
 
     // The panel is designed at 880 x 660 units and scaled to the window (the Zoom menu). With the Bass sequencer section shown
-    // (milestone 4) it is seqExtra units taller: the section sits above Rhythm and Keyboard and pushes them down. Hidden, the
+    // (milestone 4) it is seqExtra units taller: the section sits above Rhythm and pushes it down. Hidden, the
     // panel is exactly the 0.3.0 panel.
     inline constexpr int panelW = 880;
     inline constexpr int panelH = 660;
-    inline constexpr int seqExtra = 271;
+    inline constexpr int seqExtra = 339;
     inline constexpr int panelHeightFor (bool seqShown) { return seqShown ? panelH + seqExtra : panelH; }
 
     // The title "HARMONIQHORD" is centred at x = titleCentre and must stay between titleLeft and titleRight at every zoom

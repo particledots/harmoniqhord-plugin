@@ -26,6 +26,7 @@ HarmoniqhordAudioProcessor::HarmoniqhordAudioProcessor()
     pBassSeqOn = p (bassSeqOn); pBassRoot = p (bassRoot); pBassPattern = p (bassPattern);
     pBassProb = p (bassProb); pBassGate = p (bassGate); pBassAccent = p (bassAccent);
     resetSeqData();
+    resetChainData();
     engine.setParams (readParams());
     engine.prepare (48000.0);
 }
@@ -134,6 +135,32 @@ void HarmoniqhordAudioProcessor::undoSeqEdit()
     seqUndoValid = false;
 }
 
+void HarmoniqhordAudioProcessor::resetChainData()
+{
+    chainOn = false;
+    for (auto& c : chainPlays) c.store (0, std::memory_order_relaxed);
+}
+
+int HarmoniqhordAudioProcessor::getChainPlays (int pattern) const
+{
+    if (pattern < 0 || pattern >= hqh::kSeqPatterns) return 0;
+    return chainPlays[(size_t) pattern].load (std::memory_order_relaxed);
+}
+
+void HarmoniqhordAudioProcessor::setChainPlays (int pattern, int plays)
+{
+    if (pattern < 0 || pattern >= hqh::kSeqPatterns) return;
+    chainPlays[(size_t) pattern].store ((std::uint8_t) juce::jlimit (0, hqh::kChainMaxPlays, plays), std::memory_order_relaxed);
+}
+
+juce::String HarmoniqhordAudioProcessor::chainOrderText() const
+{
+    juce::StringArray parts;
+    for (int i = 0; i < hqh::kSeqPatterns; ++i)
+        for (int n = 0; n < getChainPlays (i); ++n) parts.add (juce::String (i + 1));
+    return parts.isEmpty() ? juce::String ("-") : parts.joinIntoString (juce::String::fromUTF8 ("\xc2\xb7"));
+}
+
 int HarmoniqhordAudioProcessor::getSeqPattern() const
 {
     return juce::jlimit (0, hqh::kSeqPatterns - 1, juce::roundToInt (pBassPattern->load (std::memory_order_relaxed)));
@@ -198,7 +225,14 @@ void HarmoniqhordAudioProcessor::updateRhythm()
     s.bass.prob = juce::jlimit (0.0f, 1.0f, pBassProb->load());
     s.bass.gateAmt = juce::jlimit (0.0f, 1.0f, pBassGate->load());
     s.bass.accentAmt = juce::jlimit (0.0f, 1.0f, pBassAccent->load());
-    if (s.bass.seqOn) s.bass.seq = copySeqPattern (getSeqPattern());                              // (64 values, once per block)
+    if (s.bass.seqOn) s.bass.seq = copySeqPattern (getSeqPattern());                              // (112 values, once per block)
+    {
+        std::uint8_t total = 0;
+        for (int i = 0; i < hqh::kSeqPatterns; ++i) { s.bass.chainPlays[i] = (std::uint8_t) getChainPlays (i); total = (std::uint8_t) juce::jmin (255, total + s.bass.chainPlays[i]); }
+        s.bass.chainOn = s.bass.seqOn && chainOn.load() && total > 0;
+        if (s.bass.chainOn)                                                                       // (all 16 patterns, only while the chain is on)
+            for (int i = 0; i < hqh::kSeqPatterns; ++i) if (s.bass.chainPlays[i] > 0) s.bass.chainPats[i] = copySeqPattern (i);
+    }
     s.bpm = (follow && haveTempo) ? hostBpm : (double) pTempo->load();
     engine.setHostTransport (follow && playing && havePpq, ppq * 4.0);      // (ppq counts quarter notes; steps are sixteenths)
     engine.setRhythm (s);
@@ -426,8 +460,13 @@ void HarmoniqhordAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     render (buffer, pos, numSamples - pos);
     midi.clear();
     // where the Sequenced bass is on its lanes (for the panel's marker)
-    seqPlayStep.store (pBassSeqOn->load() > 0.5f && pAutoBass->load() > 0.5f && engine.rhythmState().running()
-                           ? engine.rhythmState().stats().lastBassIdx : -1, std::memory_order_relaxed);
+    {
+        const bool playing = pBassSeqOn->load() > 0.5f && pAutoBass->load() > 0.5f && engine.rhythmState().running();
+        const int chainPat = playing ? engine.rhythmState().stats().lastBassPat : -1;
+        chainNow.store (chainPat, std::memory_order_relaxed);
+        // the marker only shows on the lanes of the pattern that is playing (with the chain on, that may not be the chosen one)
+        seqPlayStep.store (playing && (chainPat < 0 || chainPat == getSeqPattern()) ? engine.rhythmState().stats().lastBassIdx : -1, std::memory_order_relaxed);
+    }
 }
 
 juce::AudioProcessorEditor* HarmoniqhordAudioProcessor::createEditor()
@@ -447,6 +486,10 @@ void HarmoniqhordAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
         std::uint8_t bytes[hqh::kSeqBytes];
         for (int i = 0; i < hqh::kSeqBytes; ++i) bytes[i] = seqData[(size_t) i].load (std::memory_order_relaxed);
         state.setProperty ("bassSeqData", "2:" + juce::String::toHexString (bytes, hqh::kSeqBytes, 0), nullptr);
+        std::uint8_t plays[hqh::kSeqPatterns];
+        for (int i = 0; i < hqh::kSeqPatterns; ++i) plays[i] = (std::uint8_t) getChainPlays (i);
+        state.setProperty ("bassChainOn", chainOn.load() ? 1 : 0, nullptr);
+        state.setProperty ("bassChainPlays", juce::String::toHexString (plays, hqh::kSeqPatterns, 0), nullptr);
     }
     // the chord as it is now (a chord played from MIDI keys is kept), and Instant off is never saved
     const auto c = getChord();
@@ -502,6 +545,16 @@ void HarmoniqhordAudioProcessor::setStateInformation (const void* data, int size
                         for (int i = 0; i < hqh::kSeqBytes; ++i) seqData[(size_t) i].store (out[i], std::memory_order_relaxed);
                     }
                 }
+            }
+            // the chain: a project from before 0.7.0 has none (off, no plays)
+            resetChainData();
+            if (tree.hasProperty ("bassChainOn")) chainOn = (int) tree["bassChainOn"] != 0;
+            if (tree.hasProperty ("bassChainPlays"))
+            {
+                juce::MemoryBlock mb;
+                mb.loadFromHexString (tree["bassChainPlays"].toString());
+                if ((int) mb.getSize() == hqh::kSeqPatterns)
+                    for (int i = 0; i < hqh::kSeqPatterns; ++i) setChainPlays (i, (int) ((const std::uint8_t*) mb.getData())[i]);
             }
             if (auto* prm = apvts.getParameter (HqhParams::instantOff)) prm->setValueNotifyingHost (0.0f);
             if (auto* prm = apvts.getParameter (HqhParams::rhythmRun)) prm->setValueNotifyingHost (0.0f);      // a project never opens with the drums running
