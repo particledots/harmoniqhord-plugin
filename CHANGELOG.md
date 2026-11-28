@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.0: milestone 4, fourth slice: Chain, and a cleaner panel (tested in Logic on both Macs, 2026-11-28: works)
+
+- **Chain works.** Switch CHAIN on (beside the pattern buttons) and the patterns play one after another by themselves. A new row under
+  the lanes, also called CHAIN, has one cell per pattern (1 to 16): click a cell to give that pattern more bars (1x to 8x; "-" = left out),
+  right-click or Shift-click to go back, drag to paint, double-click to leave it out. Each pattern plays that many bars (one bar = one
+  go through the rhythm), then the next pattern with plays, and after the last it starts again from the first. The box next to the switch
+  shows the order, for example 1·3·3·6. The pattern buttons still choose the pattern you are editing; the pattern that is playing has a
+  blue outline in the CHAIN row. With nothing set (no plays anywhere) the chosen pattern simply plays.
+  It works out which pattern plays from the bar number alone, so it stays in step with the host, loops and jumps, and plays the same
+  every time. The Cond lane keeps counting bars across the chain.
+- The chain (on or off and the 16 plays) is saved with the project but is not a control, so it cannot be automated. A project from
+  before 0.7.0 opens with the chain off.
+- **Taken off the panel for good:** Swing, Loop and Roll (they were only drawn, never built) and the dimmed Keyboard section (Key vol,
+  Octave, Transpose; it never did anything). The three Keyboard controls' ids stay in the control list, unused, so saved projects keep
+  loading; they just have no knob. The section's title no longer says "dimmed parts later".
+- **Easier to read:** the lane cells are about a third taller with larger text. The section is 48 units taller, and the edit buttons
+  sit under the new CHAIN row.
+- No new controls; the 47 ids are unchanged. Hidden panel (BASS SEQ off): the controls sit where they sat in 0.3.0, except that the empty
+  Keyboard frame is gone.
+- Engine self-test: 1497 checks. Plugin-layer check: 369 checks (run locally and in CI).
+- Tested: M4 Mac mini: chain order, walk, outline, off, larger cells, save and reopen all pass. Intel Mac: CPU about 10% or less.
+
 ## 0.6.0: milestone 4, third slice: Ratch, Oct and Cond lanes, edit buttons (tested in Logic on both Macs, 2026-11-28: works)
 
 - **Three new lanes** under the four from 0.5.0, in the mock-up's order (Pitch, Prob, **Ratch**, Gate, Accent, **Oct**, **Cond**).

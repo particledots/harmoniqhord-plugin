@@ -202,22 +202,34 @@ namespace
     // The note the step lanes give for lane step `i` (before Vary): the chance, the pitch, the gate and the strength of that step.
     // The chance is drawn from the seed and the step count k, so it is the same on every play.
     // L = the rhythm's bar length in steps: a "pass" of the Cond lane is one bar, counted from the step count k.
+    // The lanes that play at slot k: the chosen pattern, or (Chain on) the pattern of this bar.
+    const SeqPattern& seqFor (const BassSettings& s, long long k, int L)
+    {
+        if (s.chainOn)
+        {
+            const int c = seqChainPattern (s.chainPlays, seqFloorDiv (k, (long long) std::max (1, L)));
+            if (c >= 0) return s.chainPats[c];
+        }
+        return s.seq;
+    }
+
     bool seqCondOk (const BassSettings& s, int st, long long k, int L)
     {
-        return seqCondPasses (s.seq.v[LaneCond][st], seqFloorDiv (k, (long long) std::max (1, L)));
+        return seqCondPasses (seqFor (s, k, L).v[LaneCond][st], seqFloorDiv (k, (long long) std::max (1, L)));
     }
 
     BassNote seqBase (const BassSettings& s, int i, long long k, int L, int root, int rows, std::uint64_t key)
     {
         const int st = std::clamp (i, 0, kSeqSteps - 1);
         BassNote n;
-        const double p = std::clamp ((double) s.seq.v[LaneProb][st] / 100.0 * std::clamp ((double) s.prob, 0.0, 1.0), 0.0, 1.0);
+        const SeqPattern& sp = seqFor (s, k, L);
+        const double p = std::clamp ((double) sp.v[LaneProb][st] / 100.0 * std::clamp ((double) s.prob, 0.0, 1.0), 0.0, 1.0);
         n.play = seqCondOk (s, st, k, L) && (p >= 1.0 ? true : (p <= 0.0 ? false : unitRandom (key, 13, k) < p));
-        n.midi = seqApplyOctave (seqPitchMidi (s.seq.v[LanePitch][st], root, rows, s.notes == BassNotesScale, s.scale, s.scaleRoot),
-                                 s.seq.v[LaneOct][st]);
-        n.gate = seqGateSteps (s.seq.v[LaneGate][st], s.gateAmt);
-        n.level = seqLevel (s.seq.v[LaneAccent][st], s.accentAmt);
-        n.ratchet = seqRatchetOf (s.seq.v[LaneRatch][st]);
+        n.midi = seqApplyOctave (seqPitchMidi (sp.v[LanePitch][st], root, rows, s.notes == BassNotesScale, s.scale, s.scaleRoot),
+                                 sp.v[LaneOct][st]);
+        n.gate = seqGateSteps (sp.v[LaneGate][st], s.gateAmt);
+        n.level = seqLevel (sp.v[LaneAccent][st], s.accentAmt);
+        n.ratchet = seqRatchetOf (sp.v[LaneRatch][st]);
         return n;
     }
 
@@ -226,8 +238,14 @@ namespace
     bool seqCanPlay (const BassSettings& s, int i, long long k, int L)
     {
         const int st = std::clamp (i, 0, kSeqSteps - 1);
-        return seqCondOk (s, st, k, L) && (double) s.seq.v[LaneProb][st] * std::clamp ((double) s.prob, 0.0, 1.0) > 0.0;
+        return seqCondOk (s, st, k, L) && (double) seqFor (s, k, L).v[LaneProb][st] * std::clamp ((double) s.prob, 0.0, 1.0) > 0.0;
     }
+}
+
+int bassChainPattern (long long k, int steps, const BassSettings& s)
+{
+    if (! s.seqOn || ! s.chainOn) return -1;
+    return seqChainPattern (s.chainPlays, seqFloorDiv (k, (long long) std::clamp (steps, 1, kMaxSteps)));
 }
 
 BassNote bassSlot (const PatternDef& d, long long k, int root, int rows, const BassSettings& s)

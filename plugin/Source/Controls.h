@@ -198,7 +198,7 @@ class HqhLane : public juce::Component
 {
 public:
     HqhLane (HarmoniqhordAudioProcessor&, int lane);
-    static constexpr float stepPitch = 26.6f, cellW = 24.0f, cellH = 16.0f;
+    static constexpr float stepPitch = 26.6f, cellW = 24.0f, cellH = 21.0f;
     static constexpr int bandW = 423;                        // 15 x 26.6 + 24 rounded up
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -221,5 +221,38 @@ private:
     int lane;
     int lastCell = -1;
     int dragValue = 0;
+};
+
+// The Chain row: one cell per pattern (1 to 16) with how many bars that pattern plays when the chain is on ("-" = left out, 1 to 8).
+// Click a cell to step it up (right-click or Shift: down); drag across cells to paint the value; double-click puts it back to "-".
+class HqhChainRow : public juce::Component
+{
+public:
+    explicit HqhChainRow (HarmoniqhordAudioProcessor&);
+    static constexpr int maxPlays = 8;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { lastCell = -1; }
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    int cellAt (float x) const;
+    void stepCell (int pattern, int direction);              // what a click does (also used by the check)
+    void resetCell (int pattern);
+    juce::String cellText (int plays) const;
+    int signature() const;
+private:
+    HarmoniqhordAudioProcessor& proc;
+    int lastCell = -1, dragValue = 0;
+};
+
+// The order the chain plays in, for example "1·3·3·6" (a pattern number once for each of its bars), in the pattern row.
+class HqhChainReadout : public juce::Component
+{
+public:
+    explicit HqhChainReadout (HarmoniqhordAudioProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    int signature() const;
+private:
+    HarmoniqhordAudioProcessor& proc;
 };
 

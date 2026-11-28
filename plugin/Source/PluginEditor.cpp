@@ -14,13 +14,13 @@ namespace
     constexpr float kFlowY = 130.0f;                      // chord -> plate line
     constexpr float kKnobDy = 40.0f, kNameDy = 50.0f, kValueDy = 64.0f;
 
-    // The Bass sequencer section (milestone 4). Its frame sits where Rhythm sat; Rhythm and Keyboard move down by seqExtra.
-    constexpr float kSeqY = kRowD, kSeqH = 258.0f;
+    // The Bass sequencer section (milestone 4). Its frame sits where Rhythm sat; Rhythm moves down by seqExtra.
+    constexpr float kSeqY = kRowD, kSeqH = 326.0f;
     constexpr float kSeqDy = (float) HqhStyle::seqExtra;
     constexpr float kSeqRing = 25.0f;                     // the section's knobs are a little smaller than the others
     constexpr float kMenuY = kSeqY + 48.0f, kMenuH = 22.0f;       // the row of menus
     constexpr float kPatY = kSeqY + 21.0f, kPatH = 20.0f;         // the row of pattern buttons (later)
-    constexpr float kLaneHeadY = kSeqY + 85.0f, kLaneY = kSeqY + 93.0f, kLanePitch = 19.5f, kLaneH = 16.0f;
+    constexpr float kLaneHeadY = kSeqY + 85.0f, kLaneY = kSeqY + 93.0f, kLanePitch = 25.5f, kLaneH = 21.0f;
     constexpr float kLaneX = 92.0f, kStepPitch = 26.6f, kStepW = 24.0f;
     constexpr float kKnobRow1 = kSeqY + 120.0f, kKnobRow2 = kKnobRow1 + 84.0f;
 
@@ -52,69 +52,14 @@ namespace
 
 namespace
 {
-    // ---- the Bass sequencer section: the parts that do not exist yet, drawn dimmed (milestone 4). Everything here is artwork only:
-    // no control sits under it. The section's frame title says so ("DIMMED PARTS LATER").
-    void dimPill (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& label, const juce::String& value)
-    {
-        const float a = dimAlpha;
-        const auto b = r.reduced (0.5f);
-        g.setColour (gold().withAlpha (a));
-        g.drawRoundedRectangle (b, b.getHeight() * 0.5f, 0.7f);
-        textIn (g, label, font (11.0f, false, 1.2f), b.getX() + 12.0f, b.getCentreY() + 4.0f, muted().withAlpha (a), juce::Justification::centredLeft);
-        if (value.isNotEmpty())
-        {
-            textIn (g, value, font (11.0f, false, 1.0f), b.getRight() - 24.0f, b.getCentreY() + 4.0f, text().withAlpha (a), juce::Justification::centredRight);
-            juce::Path chevron;
-            const float cx = b.getRight() - 13.0f, cy = b.getCentreY();
-            chevron.startNewSubPath (cx - 4.0f, cy - 2.5f);
-            chevron.lineTo (cx, cy + 2.5f);
-            chevron.lineTo (cx + 4.0f, cy - 2.5f);
-            g.strokePath (chevron, juce::PathStrokeType (0.9f));
-        }
-    }
-
-    // A knob that has no control yet: the same ring, skirt and cap as the real ones, dimmed, with its name.
-    void dimKnob (juce::Graphics& g, float cx, float cy, float ring, float angleDeg, const char* name)
-    {
-        const float a = dimAlpha, u = ring * 2.0f / 62.0f;
-        juce::Path arc;
-        arc.addCentredArc (cx, cy, ring, ring, 0.0f, juce::degreesToRadians (-135.0f), juce::degreesToRadians (135.0f), true);
-        g.setColour (gold().withAlpha (a));
-        g.strokePath (arc, juce::PathStrokeType (0.9f));
-        const float d = ring * 0.70710678f;
-        g.fillEllipse (cx - d - 1.8f, cy + d - 1.8f, 3.6f, 3.6f);
-        g.fillEllipse (cx + d - 1.8f, cy + d - 1.8f, 3.6f, 3.6f);
-        g.setColour (skirt().withAlpha (a));
-        g.fillEllipse (cx - 22.0f * u, cy - 22.0f * u, 44.0f * u, 44.0f * u);
-        g.setColour (skirtLine().withAlpha (a));
-        g.drawEllipse (cx - 22.0f * u, cy - 22.0f * u, 44.0f * u, 44.0f * u, 1.2f * u);
-        g.setColour (cap().withAlpha (a));
-        g.fillEllipse (cx - 16.0f * u, cy - 16.0f * u, 32.0f * u, 32.0f * u);
-        const float r = juce::degreesToRadians (angleDeg), sx = std::sin (r), sy = -std::cos (r);
-        juce::Path p;
-        p.startNewSubPath (cx + 5.0f * u * sx, cy + 5.0f * u * sy);
-        p.lineTo (cx + 15.0f * u * sx, cy + 15.0f * u * sy);
-        g.setColour (pointer().withAlpha (a));
-        g.strokePath (p, juce::PathStrokeType (2.0f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        textIn (g, name, capsFont(), cx, cy + 50.0f * ring / 31.0f, text().withAlpha (a), juce::Justification::centred);
-    }
-
+    // The names of the lanes and the step numbers: fixed artwork (the lanes themselves are components).
     void drawSeqLater (juce::Graphics& g)
     {
-        const float a = dimAlpha;
-        // Chain (later). The pattern buttons, Sequenced bass, Root, the seven lanes and the four edit buttons are live.
-        dimPill (g, { 540.0f, kPatY - 1.0f, 124.0f, 22.0f }, "CHAIN", juce::String::fromUTF8 ("1\xc2\xb7" "3\xc2\xb7" "3\xc2\xb7" "2"));
-
-        // the step lanes are all live (their own components); the panel only writes the names and step numbers
-        static const char* laneNames[7] = { "PITCH", "PROB", "RATCH", "GATE", "ACCENT", "OCT", "COND" };
+        static const char* laneNames[8] = { "PITCH", "PROB", "RATCH", "GATE", "ACCENT", "OCT", "COND", "CHAIN" };
         for (int c = 0; c < 16; ++c)
             textIn (g, juce::String (c + 1), font (8.5f, false, 0.2f), kLaneX + (float) c * kStepPitch + kStepW * 0.5f, kLaneHeadY + 3.0f, faint().withAlpha (0.6f), juce::Justification::centred);
-        for (int l = 0; l < 7; ++l)
-            textIn (g, laneNames[l], font (9.5f, false, 1.2f), 34.0f, kLaneY + (float) l * kLanePitch + 11.5f, muted(), juce::Justification::centredLeft);
-        // the knobs that have no control yet
-        dimKnob (g, 580.0f, kKnobRow2, kSeqRing, -70.0f, "SWING");
-        dimKnob (g, 740.0f, kKnobRow2, kSeqRing, 0.0f, "LOOP");
-        dimPill (g, { 790.0f, kKnobRow2 - 11.0f, 66.0f, 22.0f }, "ROLL", {});
+        for (int l = 0; l < 8; ++l)
+            textIn (g, laneNames[l], font (9.5f, false, 1.2f), 34.0f, kLaneY + (float) l * kLanePitch + 14.0f, muted(), juce::Justification::centredLeft);
     }
 }
 
@@ -135,10 +80,7 @@ const std::vector<HarmoniqhordPanel::KnobSpec>& HarmoniqhordPanel::knobSpecs()
         // Rhythm (cy is its place with the Bass sequencer hidden)
         { rhythmVolume, "RHYTHM",    380.0f, yD, 0, 2 }, { tempo,       "TEMPO",    448.0f, yD, 0, 2 },
         { bassVolume,   "BASS",      516.0f, yD, 0, 2 },
-        // Keyboard (later)
-        { keyboardVolume, "KEY VOL.", 616.0f, yD, 2, 2 }, { keyboardOctave, "OCTAVE", 716.0f, yD, 2, 2 },
-        { transpose,    "TRANSPOSE", 816.0f, yD, 2, 2 },
-        // Bass sequencer (milestone 4): Vary, Seed, Prob, Gate and Accent are live; Swing and Loop are drawn dimmed in the artwork (no control yet)
+        // Bass sequencer (milestone 4): Vary, Seed, Prob, Gate and Accent are live; (Swing, Loop and Roll were taken off the panel for good in 0.7.0)
         { bassVary,     "VARY",      580.0f, kKnobRow1, 0, 1, kSeqRing }, { bassSeed,     "SEED",     660.0f, kKnobRow1, 0, 1, kSeqRing },
         { bassProb,     "PROB",     740.0f, kKnobRow1, 0, 1, kSeqRing }, { bassGate,     "GATE",     820.0f, kKnobRow1, 0, 1, kSeqRing },
         { bassAccent,   "ACCENT",   660.0f, kKnobRow2, 0, 1, kSeqRing },
@@ -271,7 +213,7 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
             }
             // the edit buttons: each acts once, on the chosen pattern; Undo takes back the last one
             const float bx[4] = { 92.0f, 176.0f, 260.0f, 360.0f }, bw[4] = { 78.0f, 78.0f, 94.0f, 78.0f };
-            const int by = (int) std::round (kLaneY + 7.0f * kLanePitch + 4.0f);
+            const int by = (int) std::round (kLaneY + 8.0f * kLanePitch + 4.0f);
             auto place = [&] (std::unique_ptr<HqhButton>& b, const char* name, float x, float w)
             {
                 b = std::make_unique<HqhButton> (name, name, false);
@@ -286,6 +228,23 @@ HarmoniqhordPanel::HarmoniqhordPanel (HarmoniqhordAudioProcessor& p) : proc (p),
                 place (editButtons[i], hqh::kSeqEditNames[i], bx[i], bw[i]);
                 editButtons[i]->onPress = [this, i] { proc.applySeqEdit (i); editButtons[i]->flash(); };
             }
+            // Chain: the on / off switch and the order in the pattern row, and one cell per pattern (its bars) as the row under the lanes
+            chainToggle.setBounds (538, (int) kPatY - 1, 82, 22);
+            chainToggle.setComponentID ("Chain");
+            chainToggle.setOn (proc.isChainOn());
+            chainToggle.onChange = [this] (bool on) { proc.setChainOn (on); };
+            addAndMakeVisible (chainToggle);
+            seqParts.push_back (&chainToggle);
+            chainReadout = std::make_unique<HqhChainReadout> (proc);
+            chainReadout->setBounds (624, (int) kPatY - 1, 62, 22);
+            chainReadout->setComponentID ("Chain order");
+            addAndMakeVisible (*chainReadout);
+            seqParts.push_back (chainReadout.get());
+            chainRow = std::make_unique<HqhChainRow> (proc);
+            chainRow->setTopLeftPosition ((int) kLaneX, (int) std::round (kLaneY + 7.0f * kLanePitch));
+            chainRow->setComponentID ("Chain plays");
+            addAndMakeVisible (*chainRow);
+            seqParts.push_back (chainRow.get());
             place (undoButton, "UNDO", 450.0f, 64.0f);
             undoButton->onPress = [this] { proc.undoSeqEdit(); undoButton->flash(); };
             undoButton->setEnabled (false);
@@ -322,7 +281,7 @@ void HarmoniqhordPanel::resized()
 }
 
 // Places everything for the shown / hidden state of the Bass sequencer section. Hidden, every control sits exactly where it sat
-// in 0.3.0; shown, Rhythm and Keyboard sit seqExtra units lower and the section's own controls appear.
+// in 0.3.0; shown, Rhythm sits seqExtra units lower and the section's own controls appear.
 void HarmoniqhordPanel::applyLayout()
 {
     const bool shown = proc.isSeqShown();
@@ -463,6 +422,10 @@ void HarmoniqhordPanel::timerCallback()
             if (ls != laneSig[i]) { laneSig[i] = ls; lanes[i]->repaint(); }
         }
         if (undoButton->isEnabled() != proc.canUndoSeqEdit()) { undoButton->setEnabled (proc.canUndoSeqEdit()); undoButton->repaint(); }
+        if (chainToggle.isOn() != proc.isChainOn()) chainToggle.setOn (proc.isChainOn());
+        const int cs = chainRow->signature(), cr = chainReadout->signature();
+        if (cs != chainSig) { chainSig = cs; chainRow->repaint(); }
+        if (cr != chainReadSig) { chainReadSig = cr; chainReadout->repaint(); }
         for (auto& b : editButtons) b->tick();
         undoButton->tick();
     }
@@ -486,7 +449,7 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
     g.fillEllipse (ornamentLeftStart - 1.8f, 23.2f, 3.6f, 3.6f);
     g.fillEllipse (ornamentRightEnd - 1.8f, 23.2f, 3.6f, 3.6f);
     const bool shown = proc.isSeqShown();
-    const float dy = shown ? kSeqDy : 0.0f;                      // how far Rhythm and Keyboard sit below their 0.3.0 place
+    const float dy = shown ? kSeqDy : 0.0f;                      // how far Rhythm sits below their 0.3.0 place
     textAt (g, "PARTICLEDOTS", 858.0f, 653.0f + dy, faint(), 10.0f, juce::Justification::centredRight, false, 2.0f);
 
     struct Frame { float x, y, w, h; const char* title; bool dim; bool show; };
@@ -496,9 +459,8 @@ void HarmoniqhordPanel::paintBackdrop (juce::Graphics& g)
         { kLeftX,  kRowB, kLeftW,  kRowKnobH, "LEVELS", false, true },
         { kRightX, kRowB, kRightW, kRowKnobH, "PLAY OPTIONS", false, true },
         { kLeftX,  kRowC, 851.0f,  kRowKnobH, "TUNE THE VOICE", false, true },
-        { kLeftX,  kSeqY, 851.0f,  kSeqH,     "BASS SEQUENCER  \xc2\xb7  DIMMED PARTS LATER", false, shown },
+        { kLeftX,  kSeqY, 851.0f,  kSeqH,     "BASS SEQUENCER", false, shown },
         { kLeftX,  kRowD + dy, kLeftW,  kRowDH,    "RHYTHM", false, true },
-        { kRightX, kRowD + dy, kRightW, kRowDH,    "KEYBOARD  \xc2\xb7  LATER", true, true },
     };
     for (const auto& f : frames)
     {

@@ -45,6 +45,7 @@ namespace hqh
         int lastStep = -1;
         long bassNotes = 0;
         int lastBassMidi = -1;
+        int lastBassPat = -1;      // the pattern the chain is playing (-1: no chain), for the panel
         int lastBassIdx = -1;      // the lane step the Sequenced bass read last (after Direction): the panel's play marker
         long drumHits = 0;
     };

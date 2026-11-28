@@ -115,6 +115,33 @@ namespace hqh
     // pool of a seven-note or five-note scale (the fifth sits at 29: chord pool note 3, scale degree 5).
     inline constexpr int seqLetterPitch (char c) { return c == 'T' ? 14 : (c == 'F' ? 29 : (c == 'O' ? 50 : 0)); }
 
+    // ---- Chain (fourth slice): the patterns play one after another by themselves. Each pattern has a number of PLAYS (0 = left out,
+    // 1 to 8 = how many passes through the bar it plays); one pass is one bar of the rhythm. After the last pattern it starts again from
+    // the first. Which pattern plays on a pass is worked out from the pass number alone (no counter is kept), so it is the same on every
+    // play and stays locked to the host and to loop jumps.
+    inline constexpr int kChainMaxPlays = 8;
+    inline int seqChainTotal (const std::uint8_t* plays)
+    {
+        int t = 0;
+        for (int i = 0; i < kSeqPatterns; ++i) t += std::min (kChainMaxPlays, (int) plays[i]);
+        return t;
+    }
+    // The pattern (0 to 15) that plays on pass number `pass` (it may be negative: a count-in before bar 1), or -1 when no pattern has any plays.
+    inline int seqChainPattern (const std::uint8_t* plays, long long pass)
+    {
+        const int total = seqChainTotal (plays);
+        if (total <= 0) return -1;
+        long long m = pass % total;
+        if (m < 0) m += total;
+        for (int i = 0; i < kSeqPatterns; ++i)
+        {
+            const int n = std::min (kChainMaxPlays, (int) plays[i]);
+            if (m < n) return i;
+            m -= n;
+        }
+        return -1;
+    }
+
     struct SeqPattern
     {
         std::uint8_t v[kSeqLanes][kSeqSteps];

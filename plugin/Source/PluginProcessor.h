@@ -102,6 +102,14 @@ public:
     void undoSeqEdit();
     bool canUndoSeqEdit() const { return seqUndoValid.load(); }
     hqh::SeqPattern copySeqPattern (int pattern) const;
+    // ---- Chain (fourth slice): the patterns play one after another. Saved with the project, not controls (so not automatable).
+    // plays 0 = the pattern is left out, 1 to 8 = how many bars it plays.
+    bool isChainOn() const { return chainOn.load(); }
+    void setChainOn (bool b) { chainOn = b; }
+    int getChainPlays (int pattern) const;
+    void setChainPlays (int pattern, int plays);
+    int getChainNow() const { return chainNow.load (std::memory_order_relaxed); }     // the pattern the chain is playing now (-1: none)
+    juce::String chainOrderText() const;                                               // for example "1·3·3·6"
     int getSeqPattern() const;                                        // the chosen pattern (the Bass pattern control), 0 to 15
     // The lane step the Sequenced bass read last, for the panel's play marker (-1: nothing is playing from the lanes).
     int getSeqPlayStep() const { return seqPlayStep.load (std::memory_order_relaxed); }
@@ -135,6 +143,10 @@ private:
     std::atomic<float> *pBassSeqOn {}, *pBassRoot {}, *pBassPattern {}, *pBassProb {}, *pBassGate {}, *pBassAccent {};
     std::array<std::atomic<std::uint8_t>, hqh::kSeqBytes> seqData;
     std::atomic<int> seqPlayStep { -1 };
+    std::atomic<bool> chainOn { false };
+    std::array<std::atomic<std::uint8_t>, hqh::kSeqPatterns> chainPlays;
+    std::atomic<int> chainNow { -1 };
+    void resetChainData();
     hqh::SeqPattern seqUndo;                       // message thread only
     int seqUndoPattern = 0;
     std::atomic<bool> seqUndoValid { false };

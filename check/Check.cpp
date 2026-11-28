@@ -18,6 +18,7 @@
 //
 // The build workflow runs it on every push and fails if any check fails. "--snapshot <folder>" writes pictures of the panel.
 
+#include <set>
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 
@@ -1486,6 +1487,88 @@ static void testBassSeqPlugin()
                 CHECK (third.getSeqValue (pat, hqh::LaneRatch, 3) == 1, "unreadable lane data is ignored (starting patterns)");
             }
 
+            // ---- the fourth slice: Chain, and the things that were taken off the panel
+            {
+                CHECK (panel.getChainToggle().isVisible() && panel.getChainReadout().isVisible() && panel.getChainRow().isVisible() && panel.getChainRow().getWidth() > 400,
+                       "Chain: the switch, the order and the row of plays are on the panel");
+                CHECK (panel.getChainRow().getY() > panel.getLane (hqh::LaneCond).getY() && panel.getEditButton (0).getY() > panel.getChainRow().getBottom(),
+                       "the Chain row sits under the lanes and the edit buttons under it");
+                CHECK (! proc.isChainOn() && proc.chainOrderText() == "-" && proc.getChainPlays (2) == 0, "the chain starts off with no plays");
+                auto& row = panel.getChainRow();
+                row.stepCell (0, 1); row.stepCell (2, 1); row.stepCell (2, 1); row.stepCell (5, 1);
+                CHECK (proc.getChainPlays (0) == 1 && proc.getChainPlays (2) == 2 && proc.getChainPlays (5) == 1 && row.cellText (2) == "2x" && row.cellText (0) == "-", "clicking a cell adds a bar; the cell reads 2x");
+                CHECK (proc.chainOrderText() == juce::String::fromUTF8 ("1\xc2\xb7" "3\xc2\xb7" "3\xc2\xb7" "6"), "the order reads 1, 3, 3, 6");
+                for (int i = 0; i < 9; ++i) row.stepCell (7, 1);
+                CHECK (proc.getChainPlays (7) == 0, "eight clicks make 8 bars and the ninth goes round to left out");
+                row.stepCell (7, -1);
+                CHECK (proc.getChainPlays (7) == 8, "the other way round goes from left out to 8");
+                row.resetCell (7);
+                proc.setChainPlays (3, 99);
+                CHECK (proc.getChainPlays (7) == 0 && proc.getChainPlays (3) == hqh::kChainMaxPlays, "a cell goes back to left out; values above 8 are brought down to 8");
+                proc.setChainPlays (3, 0);
+                panel.getChainToggle().click();
+                CHECK (proc.isChainOn() && panel.getChainToggle().isOn(), "the CHAIN switch turns the chain on");
+
+                // saved and restored, and an older project has no chain
+                juce::MemoryBlock cst;
+                proc.getStateInformation (cst);
+                {
+                    HarmoniqhordAudioProcessor other;
+                    other.setStateInformation (cst.getData(), (int) cst.getSize());
+                    CHECK (other.isChainOn() && other.getChainPlays (0) == 1 && other.getChainPlays (2) == 2 && other.getChainPlays (5) == 1 && other.getChainPlays (7) == 0, "the chain (on and the plays) is saved and restored");
+                }
+                if (auto xml = juce::AudioProcessor::getXmlFromBinary (cst.getData(), (int) cst.getSize()))
+                {
+                    xml->removeAttribute ("bassChainOn");
+                    xml->removeAttribute ("bassChainPlays");
+                    juce::MemoryBlock old;
+                    juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                    HarmoniqhordAudioProcessor other;
+                    other.setStateInformation (old.getData(), (int) old.getSize());
+                    CHECK (! other.isChainOn() && other.getChainPlays (2) == 0, "a project from before the chain opens with it off and no plays");
+                    xml->setAttribute ("bassChainPlays", "zz");
+                    juce::MemoryBlock bad;
+                    juce::AudioProcessor::copyXmlToBinary (*xml, bad);
+                    HarmoniqhordAudioProcessor third;
+                    third.setStateInformation (bad.getData(), (int) bad.getSize());
+                    CHECK (third.getChainPlays (2) == 0, "unreadable chain data is ignored");
+                }
+
+                // the sound: with the chain on the bass walks through the patterns; getChainNow follows
+                {
+                    HarmoniqhordAudioProcessor rp;
+                    juce::AudioProcessor::BusesLayout lay; lay.outputBuses.add (juce::AudioChannelSet::stereo());
+                    rp.setBusesLayout (lay);
+                    rp.prepareToPlay (48000.0, 512);
+                    setReal (param (rp, autoBass), 1.0f); setReal (param (rp, rhythmRun), 1.0f); setReal (param (rp, bassSeqOn), 1.0f);
+                    setReal (param (rp, tempoSync), 0.0f); setReal (param (rp, tempo), 240.0f);
+                    rp.setChainOn (true); rp.setChainPlays (4, 1); rp.setChainPlays (9, 1);
+                    juce::AudioBuffer<float> buf (2, 512);
+                    juce::MidiBuffer chord; chord.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+                    std::set<int> seen; bool finite = true;
+                    for (int blk = 0; blk < 4200; ++blk)                  // about 45 s at 240 bpm: many bars
+                    {
+                        buf.clear();
+                        juce::MidiBuffer mm; if (blk == 0) mm = chord;
+                        rp.processBlock (buf, mm);
+                        for (int i = 0; i < 512; ++i) if (! std::isfinite (buf.getSample (0, i))) finite = false;
+                        seen.insert (rp.getChainNow());
+                    }
+                    CHECK (finite && seen.count (4) == 1 && seen.count (9) == 1, "the chain walks patterns 5 and 10 while the rhythm runs (seen %d kinds)", (int) seen.size());
+                    rp.setChainOn (false);
+                    for (int blk = 0; blk < 4; ++blk) { buf.clear(); juce::MidiBuffer mm; rp.processBlock (buf, mm); }
+                    CHECK (rp.getChainNow() == -1, "with the chain off the panel shows no chain pattern");
+                }
+                panel.getChainToggle().click();                           // off again
+                for (int i : { 0, 2, 5 }) proc.setChainPlays (i, 0);
+
+                // taken off the panel for good: Swing, Loop, Roll and the Keyboard section have no control or frame
+                bool none = true;
+                for (const char* id : { "keyboardVolume", "keyboardOctave", "transpose", "Roll", "Swing", "Loop" }) if (findById (panel, id) != nullptr) none = false;
+                CHECK (none, "Swing, Loop, Roll and the Keyboard knobs are no longer on the panel");
+                CHECK (param (proc, keyboardVolume) != nullptr && param (proc, keyboardOctave) != nullptr && param (proc, transpose) != nullptr, "their ids are still in the control list (saved projects keep loading)");
+            }
+
             // the edit buttons
             const auto before = proc.copySeqPattern (pat);
             const auto same = [&] (const hqh::SeqPattern& a, const hqh::SeqPattern& b) { return a == b; };
@@ -1515,6 +1598,7 @@ static void testBassSeqPlugin()
         panel.getSeqToggle().click();
         CHECK (! findById (panel, "bassPattern")->isVisible() && ! findById (panel, "bassSeqOn")->isVisible() && ! panel.getRootBox().isVisible() && ! panel.getLane (0).isVisible() && ! panel.getLane (hqh::LaneRatch).isVisible() && ! panel.getLane (hqh::LaneCond).isVisible()
                && ! panel.getEditButton (0).isVisible() && ! panel.getUndoButton().isVisible()
+               && ! panel.getChainToggle().isVisible() && ! panel.getChainReadout().isVisible() && ! panel.getChainRow().isVisible()
                && ! findById (panel, "bassProb")->isVisible(), "hidden: pattern buttons, Sequenced bass, Root, lanes, edit buttons and the new knobs are gone");
         panel.getSeqToggle().click();
     }
@@ -1545,7 +1629,9 @@ static void testBassSeqPlugin()
                     setReal (param (r.proc, bassPattern), (float) rnd.nextInt (16));
                     setReal (param (r.proc, bassNotes), (float) rnd.nextInt (2));
                     setReal (param (r.proc, bassVary), rnd.nextFloat());
-                    for (int i = 0; i < 6; ++i) r.proc.setSeqValue (rnd.nextInt (16), rnd.nextInt (4), rnd.nextInt (16), rnd.nextInt (101));
+                    for (int i = 0; i < 6; ++i) r.proc.setSeqValue (rnd.nextInt (16), rnd.nextInt (7), rnd.nextInt (16), rnd.nextInt (101));
+                    r.proc.setChainOn (rnd.nextInt (4) != 0);
+                    r.proc.setChainPlays (rnd.nextInt (16), rnd.nextInt (11));
                 }
                 buf.clear();
                 juce::MidiBuffer mm;

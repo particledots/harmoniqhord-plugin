@@ -1960,6 +1960,142 @@ static void testSeqLanes3()
     }
 }
 
+
+// ================================================================================================ the fourth slice: Chain
+
+static void testChain()
+{
+    std::printf ("--- sequenced bass: Chain\n");
+    const PatternDef& d = kPatterns84[0];
+    const int root = 0, rows = RowMajor;
+
+    // ---- which pattern plays on which pass
+    {
+        std::uint8_t plays[kSeqPatterns] = {};
+        CHECK (seqChainPattern (plays, 0) == -1 && seqChainTotal (plays) == 0, "no plays anywhere: no chain");
+        plays[0] = 1; plays[2] = 2; plays[5] = 1;                       // patterns 1, 3, 3, 6 (numbers on the panel)
+        std::string got;
+        for (long long p = 0; p < 12; ++p) got += std::to_string (seqChainPattern (plays, p)) + ",";
+        CHECK (got == "0,2,2,5,0,2,2,5,0,2,2,5,", "plays 1, 0, 2, 0, 0, 1: the order is 1 3 3 6 and round again (%s)", got.c_str());
+        CHECK (seqChainPattern (plays, -1) == 5 && seqChainPattern (plays, -4) == 0 && seqChainPattern (plays, -5) == 5, "a count-in before bar 1 counts back from the end");
+        plays[15] = 200;
+        CHECK (seqChainTotal (plays) == 4 + kChainMaxPlays, "plays above %d count as %d", kChainMaxPlays, kChainMaxPlays);
+        std::uint8_t one[kSeqPatterns] = {}; one[7] = 3;
+        bool all = true; for (long long p = -5; p < 20; ++p) if (seqChainPattern (one, p) != 7) all = false;
+        CHECK (all, "one pattern alone just keeps playing");
+    }
+
+    // ---- through the bass line: every pattern has its own first note, so we can hear which one plays
+    {
+        BassSettings b; b.seqOn = true; b.seq = SeqPattern (0);
+        const int firstPitch[4] = { 0, 14, 29, 50 };
+        for (int i = 0; i < kSeqPatterns; ++i)
+        {
+            b.chainPats[i] = SeqPattern (i);
+            b.chainPats[i].v[LaneProb][0] = 100;
+            b.chainPats[i].v[LanePitch][0] = (std::uint8_t) firstPitch[i % 4];
+            b.chainPats[i].v[LaneCond][0] = 0; b.chainPats[i].v[LaneOct][0] = 2;
+        }
+        b.seq.v[LanePitch][0] = 100; b.seq.v[LaneProb][0] = 100;        // the chosen pattern: the highest note
+        auto first = [&] (long long bar, const PatternDef& pd) { return bassSlot (pd, bar * pd.steps, root, rows, b); };
+        auto want = [&] (int pat) { return seqPitchMidi (firstPitch[pat % 4], root, rows, false, 0, -1); };
+
+        // chain off: the chosen pattern
+        b.chainPlays[1] = 1; b.chainPlays[2] = 2;
+        CHECK (first (0, d).midi == seqPitchMidi (100, root, rows, false, 0, -1) && first (3, d).midi == first (0, d).midi, "Chain off: the chosen pattern plays, whatever the plays say");
+        b.chainOn = true;
+        bool ok = true; std::string order;
+        const int expect[9] = { 1, 2, 2, 1, 2, 2, 1, 2, 2 };
+        for (int bar = 0; bar < 9; ++bar)
+        {
+            const auto n = first (bar, d);
+            if (! n.play || n.midi != want (expect[bar])) ok = false;
+            order += std::to_string (bassChainPattern ((long long) bar * d.steps + 5, d.steps, b)) + ",";
+        }
+        CHECK (ok, "Chain on, plays 1 and 2 on patterns 2 and 3: the bass follows 2 3 3 2 3 3 ...");
+        CHECK (order == "1,2,2,1,2,2,1,2,2,", "bassChainPattern says the same (%s)", order.c_str());
+        CHECK (bassChainPattern (5, d.steps, b) == 1 && bassChainPattern (d.steps - 1, d.steps, b) == 1 && bassChainPattern (d.steps, d.steps, b) == 2, "a pattern changes exactly on the bar line");
+        ok = true;
+        for (long long bar = -3; bar < 0; ++bar) { const auto n = first (bar, d); const int pat = seqChainPattern (b.chainPlays, bar); if (! n.play || n.midi != want (pat)) ok = false; }
+        CHECK (ok, "also in the count-in before bar 1");
+        // the same step count gives the same answer (locked to the host, loops and jumps)
+        bool same = true;
+        for (long long bar = 0; bar < 30; ++bar) if (first (bar, d).midi != first (bar + 3 * 7, d).midi - (first (bar + 21, d).midi - first (bar + 21, d).midi)) same = false;
+        CHECK (same, "a pure function of the step count");
+        // a rhythm with another bar length: a pass is its own bar
+        const PatternDef& w = kPatterns84[9];
+        ok = true;
+        for (int bar = 0; bar < 6; ++bar) if (first (bar, w).midi != want (expect[bar])) ok = false;
+        CHECK (ok, "Waltz (%d steps a bar): one pattern a bar", w.steps);
+        // no plays: back to the chosen pattern; chain on but Sequenced bass off: the plain bass, untouched
+        BassSettings none = b; for (auto& x : none.chainPlays) x = 0;
+        CHECK (bassSlot (d, 0, root, rows, none).midi == seqPitchMidi (100, root, rows, false, 0, -1) && bassChainPattern (0, d.steps, none) == -1, "Chain on with no plays: the chosen pattern plays");
+        BassSettings plain; plain.chainOn = true; plain.chainPlays[3] = 2;
+        CHECK (bassChainPattern (0, d.steps, plain) == -1 && ! (plain.seqOn), "Sequenced bass off: the chain is not looked at");
+        // Cond counts passes from the step count, not from the pattern: 1:2 in two chained patterns
+        BassSettings c = b; for (int i : { 1, 2 }) c.chainPats[i].v[LaneCond][0] = 1;
+        std::string played; for (int bar = 0; bar < 6; ++bar) played += first (bar, d).play ? '1' : '0';
+        (void) played;
+        bool condOk = true;
+        for (int bar = 0; bar < 6; ++bar) if (bassSlot (d, (long long) bar * d.steps, root, rows, c).play != seqCondPasses (1, bar)) condOk = false;
+        CHECK (condOk, "Cond keeps counting bars across the chain");
+    }
+
+    // ---- the clock: the pattern shown by the stats follows the bars, and stopping / jumping keeps it locked
+    {
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 120.0, true, false, true);
+        s.bass.seqOn = true; s.bass.chainOn = true;
+        for (int i = 0; i < kSeqPatterns; ++i) s.bass.chainPats[i] = SeqPattern (i);
+        s.bass.chainPlays[4] = 1; s.bass.chainPlays[9] = 2;
+        r.setSettings (s); r.setChord (0, RowMajor, true);
+        std::string seen; int last = -2;
+        for (long i = 0; i < (long) (5.5 * 16 * 6000); ++i)            // five and a half bars at 120 bpm (6000 samples a step)
+        {
+            float dd, bb; r.tick (dd, bb);
+            const int p = r.stats().lastBassPat;
+            if (p != last) { seen += std::to_string (p) + ","; last = p; }
+        }
+        CHECK (seen == "4,9,4,9,", "the running rhythm walks the chain 5 10 10 5 10 10 (the stats change at %s)", seen.c_str());
+        // host lock: jumping to bar 5 of the host plays the pattern of bar 5
+        Rhythm h = makeRhythm();
+        h.setHost (true, 63.5);
+        h.setSettings (s); h.setChord (0, RowMajor, true);
+        for (long i = 0; i < 12000; ++i) { h.setHost (true, 63.5 + (double) i / 6000.0); float dd, bb; h.tick (dd, bb); }
+        const int want = seqChainPattern (s.bass.chainPlays, 4);
+        CHECK (h.stats().lastBassPat == want, "locked to the host at bar 5: pattern %d plays (wanted %d)", h.stats().lastBassPat, want);
+    }
+
+    // ---- fuzz: plays, patterns and settings change every block
+    {
+        std::mt19937 g (21);
+        Rhythm r = makeRhythm();
+        RhythmSettings s = rs (0, 140.0, true, false, true);
+        r.setSettings (s); r.setChord (0, RowMinor, true);
+        bool finite = true; double mx = 0.0;
+        for (long i = 0; i < (long) (30.0 * 48000.0); ++i)
+        {
+            if (i % 1024 == 0)
+            {
+                s = rs ((int) (g() % 10), 80.0 + (double) (g() % 120), true, false, true);
+                s.bass.seqOn = true; s.bass.chainOn = (g() % 4) != 0;
+                for (int p = 0; p < kSeqPatterns; ++p)
+                {
+                    s.bass.chainPlays[p] = (std::uint8_t) (g() % 12);
+                    for (int l = 0; l < kSeqLanes; ++l) for (int st = 0; st < kSeqSteps; ++st)
+                        s.bass.chainPats[p].v[l][st] = (std::uint8_t) (seqLaneMin (l) + (int) (g() % (unsigned) (seqLaneMax (l) - seqLaneMin (l) + 1)));
+                }
+                s.bass.vary = (float) (g() % 101) / 100.0f; s.bass.seed = (int) (g() % 1000);
+                r.setSettings (s);
+            }
+            float dd, bb; r.tick (dd, bb);
+            if (! std::isfinite (dd) || ! std::isfinite (bb)) finite = false;
+            mx = std::max (mx, (double) std::fabs (bb));
+        }
+        CHECK (finite && mx < 2.0, "fuzz: chain, plays and lanes changed at random for 30 s: finite, bass peak %.3f", mx);
+    }
+}
+
 static void testBassSeq()
 {
     // ---- the 28 scales as data
@@ -2373,6 +2509,7 @@ int main()
     testBassSeq();
     testSeqLanes();
     testSeqLanes3();
+    testChain();
     testCpu();
     std::printf ("engine tests: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
