@@ -7,8 +7,8 @@ only; nothing is ported (the original is analog with a closed-ROM microcontrolle
 
 In Logic: **AU Instruments > particledots > HarmoniQhord** (put it on a software instrument track).
 
-Status: **milestone 3 (0.3.0) built: the 27 chord mode; waiting for the Logic test.** Milestones 1 and 2 (0.1.0, 0.2.0) were
-tested in Logic on both Macs.
+Status: **version 0.3.0 (milestones 1 to 3) was tested in Logic on both Macs (M4 Mac mini and Intel Mac) on 2026-11-27 and
+works.** 0.1.0 (strum, chords), 0.2.0 (rhythm section, host tempo) and 0.3.0 (the 27 chord mode) are all finished.
 
 ## Playing it
 

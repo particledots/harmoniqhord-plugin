@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0: milestone 3, the 27 chord mode (built; not yet tested in Logic)
+## 0.3.0: milestone 3, the 27 chord mode (tested in Logic on both Macs, 2026-11-27: works)
 
 - **"27 chord" is live** (the header switch; the "M3" tag is gone). Changing mode fades everything out in 5 ms first.
 - **Plate**: 12 bars instead of 13; the top bar is drawn faint and does nothing (MIDI C4 too). Loudness from the OM-27
@@ -23,7 +23,7 @@
 - No control was added: the 36 ids, order, ranges and menus are exactly those of 0.1.0 (`check/golden`).
 - Engine self-test: 1334 checks. Plugin-layer check: 250 checks.
 
-## 0.2.0: milestone 2 (built; not yet tested in Logic)
+## 0.2.0: milestone 2 (tested in Logic on both Macs: works)
 
 - **Rhythm section is live**: ten rhythm buttons, Start / stop, Sync start (waits for the next chord press), Auto bass
   (follows the chord: root, third, fifth, sixth, octave), Rhythm vol, Bass vol, Tempo, Follow host tempo. The "M2" tag is gone.
@@ -40,7 +40,7 @@
 - The output limiter's ceiling is 0.96 instead of 1.0, so the decimator's overshoot cannot pass full scale.
 - No control was added: the 36 ids, order, ranges and menus are exactly those of 0.1.0.
 
-## 0.1.0: milestone 1 (built; not yet tested in Logic)
+## 0.1.0: milestone 1 (tested in Logic on both Macs: works)
 
 - **Strum voice**: 13 gates (the touch plate), two voices (Voice 1 with vibrato, Voice 2 plain), Sustain, Decay tilt,
   Plate smear, Held note, Velocity, Brightness, Tuning, Plate octave. Band-limited squares, a soft limiter, everything
