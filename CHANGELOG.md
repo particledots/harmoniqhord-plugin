@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0: milestone 4, first slice: the Bass sequencer section (built, not yet tested in Logic)
+## 0.4.0: milestone 4, first slice: the Bass sequencer section (tested in Logic on both Macs, 2026-11-27: works)
 
 - **New BASS SEQ switch** in the header shows or hides a new section above Rhythm. Shown (the default for a new instance),
   the panel is 271 units taller and Rhythm and Keyboard sit lower. Hidden, the panel and every control sit exactly where
@@ -13,6 +13,8 @@
   locked to the host when Host tempo is on. Drums are untouched.
 - **Everything else in the mock-up is drawn dimmed** (pattern buttons, chain, sequenced bass, root, step lanes, branch
   buttons, Prob, Gate, Swing, Accent, Loop, Roll): artwork only, no control under it, labelled "dimmed parts later".
+- Tested: window and BASS SEQ switch, bass with Auto bass, Direction, Notes / Scale / Vary / Seed, hide and show, state saved
+  with the project: all as described on both Macs. Intel CPU: one instance 5% or less.
 - Engine self-test: 1402 checks. Plugin-layer check: 276 checks. New golden `check/golden/layout-0.4.0.txt` (41 controls)
   and `params-2.txt`.
 
